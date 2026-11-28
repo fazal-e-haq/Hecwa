@@ -1,0 +1,49 @@
+name: hecwa
+description: "Hecwa — Health care with AI. Multilingual Pakistani family health agent (Android + Flutter Web)."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  material_ui: ^1.11.0
+  cupertino_icons: ^1.0.8
+
+  # State Management & Routing
+  flutter_riverpod: ^2.6.1
+  go_router: ^14.8.1
+
+  # Firebase (Core, Auth, Firestore)
+  firebase_core: ^3.12.1
+  firebase_auth: ^5.5.1
+  cloud_firestore: ^5.6.5
+  google_sign_in: ^7.1.1
+
+  # Local Offline Persistence (Android SQLite + Preferences)
+  sqflite: ^2.4.2
+  path: ^1.9.1
+  shared_preferences: ^2.5.3
+
+  # Typography, Connectivity & Utilities
+  google_fonts: ^6.2.1
+  connectivity_plus: ^6.1.3
+  intl: ^0.20.2
+  uuid: ^4.5.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  sqflite_common_ffi: ^2.3.5
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/data/
+    - assets/demo_samples/

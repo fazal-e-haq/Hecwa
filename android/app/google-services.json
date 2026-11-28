@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "5909863810",
+    "project_id": "hecwa-ai",
+    "storage_bucket": "hecwa-ai.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:5909863810:android:59b59ecd0c63211040039b",
+        "android_client_info": {
+          "package_name": "com.hecwa.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBVn954_iIDZ0Fx1XSK8Bldxi0FVzhPIhg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
