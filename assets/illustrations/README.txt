@@ -1,0 +1,10 @@
+Drop your custom Hecwa illustrations here using these exact filenames so the app picks them up automatically:
+- brand_logo.png (512x512 transparent)
+- onboarding_scan.png (640x520)
+- onboarding_safety.png (640x520)
+- onboarding_offline.png (640x520)
+- auth_hero.png (560x400)
+- home_hero_scan.png (240x240)
+- scanner_guide.png (520x320)
+- assistant_welcome.png (440x340)
+- empty_records.png (400x300)

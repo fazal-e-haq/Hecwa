@@ -1,12 +1,13 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../../core/localization/hecwa_l10n.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/theme/hecwa_colors.dart';
 import '../../../core/widgets/hecwa_common_widgets.dart';
 
-/// Unified Authentication & Zero-Login Try Demo gateway for Android and Flutter Web.
+/// Calm, clean Auth & Zero-Login Try Demo gateway (zero nested cards).
 class AuthScreen extends ConsumerStatefulWidget {
   const AuthScreen({super.key});
 
@@ -32,9 +33,12 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       await ref.read(appSettingsProvider.notifier).completeOnboarding();
       await ref.read(familyProfilesProvider.notifier).seedDemoHousehold();
       if (mounted) context.go('/home');
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
-        setState(() => _errorMessage = 'Demo sign-in failed: $e');
+        setState(
+          () => _errorMessage =
+              'Could not start demo right now. Please check your internet connection and try again.',
+        );
       }
     } finally {
       if (mounted) setState(() => _busyDemo = false);
@@ -52,11 +56,11 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       await ref.read(appSettingsProvider.notifier).setDemoMode(false);
       await ref.read(familyProfilesProvider.notifier).refreshFromCloud();
       if (mounted) context.go('/home');
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(
           () => _errorMessage =
-              'Google Sign-In did not complete. You can try again or use Instant Demo / Guest mode.',
+              'Google Sign-In did not complete. You can try again or continue with Instant Demo.',
         );
       }
     } finally {
@@ -75,9 +79,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       await ref.read(appSettingsProvider.notifier).setDemoMode(false);
       await ref.read(familyProfilesProvider.notifier).refreshFromCloud();
       if (mounted) context.go('/home');
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
-        setState(() => _errorMessage = 'Guest sign-in failed: $e');
+        setState(() => _errorMessage = 'Guest sign-in could not complete.');
       }
     } finally {
       if (mounted) setState(() => _busyGuest = false);
@@ -92,186 +96,118 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     final tokens = context.hecwaColors;
 
     return Scaffold(
-      backgroundColor: colors.surface,
+      backgroundColor: tokens.canvas,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 480),
+              constraints: const BoxConstraints(maxWidth: 440),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Top Language Switcher + Bara Text pill
-                  FadeSlideIn(
-                    child: Row(
-                      children: [
-                        const HecwaLogoMark(size: 46, showGlow: true),
-                        const SizedBox(width: 12),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              l10n.t('app_name'),
-                              style: context.textStyles.headlineSmall?.copyWith(
-                                color: colors.primary,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            Text(
-                              l10n.t('tagline'),
-                              style: context.textStyles.bodyMedium,
-                            ),
-                          ],
+                  // Minimal Header: Brand Name + Quiet Language Selector
+                  Row(
+                    children: [
+                      Text(
+                        l10n.t('app_name'),
+                        style: context.textStyles.titleLarge?.copyWith(
+                          color: colors.primary,
+                          fontWeight: FontWeight.w800,
                         ),
-                        const Spacer(),
-                        PopupMenuButton<HecwaLanguage>(
-                          initialValue: settings.language,
-                          onSelected: (lang) => ref
-                              .read(appSettingsProvider.notifier)
-                              .setLanguage(lang),
-                          itemBuilder: (_) => HecwaLanguage.values
-                              .map(
-                                (lang) => PopupMenuItem(
-                                  value: lang,
-                                  child: Text(
-                                    '${lang.nativeName} (${lang.englishName})',
-                                  ),
+                      ),
+                      const Spacer(),
+                      PopupMenuButton<HecwaLanguage>(
+                        initialValue: settings.language,
+                        onSelected: (lang) => ref
+                            .read(appSettingsProvider.notifier)
+                            .setLanguage(lang),
+                        itemBuilder: (_) => HecwaLanguage.values
+                            .map(
+                              (lang) => PopupMenuItem(
+                                value: lang,
+                                child: Text(
+                                  '${lang.nativeName} · ${lang.englishName}',
                                 ),
-                              )
-                              .toList(),
-                          child: StatusPillBadge(
-                            label: settings.language.nativeName,
-                            tone: ClinicalTone.primary,
-                            icon: Icons.translate_rounded,
+                              ),
+                            )
+                            .toList(),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                LucideIcons.globe,
+                                size: 16,
+                                color: tokens.textSecondary,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                settings.language.nativeName,
+                                style: context.textStyles.labelLarge?.copyWith(
+                                  color: tokens.textSecondary,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      ],
+                      ),
+                    ],
+                  ),
+
+                  const SizedBox(height: 24),
+
+                  // Editorial Illustration Stage
+                  const FadeSlideIn(
+                    child: HecwaAssetSlot(
+                      assetPath: 'assets/illustrations/auth_hero.png',
+                      label: 'Warm Family Health Companion',
+                      dimensionsHint: '560×400',
+                      width: double.infinity,
+                      height: 220,
+                      radius: 28,
                     ),
                   ),
 
                   const SizedBox(height: 28),
 
                   FadeSlideIn(
-                    delay: const Duration(milliseconds: 80),
+                    delay: const Duration(milliseconds: 70),
                     child: Text(
                       l10n.t('auth_title'),
+                      textAlign: TextAlign.center,
                       style: context.textStyles.headlineMedium,
                     ),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 10),
                   FadeSlideIn(
-                    delay: const Duration(milliseconds: 120),
+                    delay: const Duration(milliseconds: 110),
                     child: Text(
                       l10n.t('auth_subtitle'),
+                      textAlign: TextAlign.center,
                       style: context.textStyles.bodyLarge?.copyWith(
                         color: tokens.textSecondary,
                       ),
                     ),
                   ),
 
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 30),
 
-                  // Prominent Zero-Login Try Demo Card (Judge Experience)
+                  // Clean Action Stack (3 serene pill buttons, zero nested boxes)
                   FadeSlideIn(
-                    delay: const Duration(milliseconds: 160),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            colors.primary,
-                            colors.secondary,
-                          ],
-                        ),
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.18),
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Text(
-                                  'ZERO-LOGIN JUDGE DEMO',
-                                  style: context.textStyles.labelSmall
-                                      ?.copyWith(
-                                        color: Colors.white,
-                                        letterSpacing: 0.7,
-                                      ),
-                                ),
-                              ),
-                              const Spacer(),
-                              const Icon(
-                                Icons.bolt_rounded,
-                                color: Colors.white,
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            'Pre-seeded Pakistani Family (Ammi, Abbu, Self)',
-                            style: context.textStyles.titleLarge?.copyWith(
-                              color: Colors.white,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            'Instantly explores active medications, duplicate-salt alerts, verified PKR savings, vitals, and cached daily diet guide.',
-                            style: context.textStyles.bodyMedium?.copyWith(
-                              color: Colors.white.withValues(alpha: 0.9),
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          SizedBox(
-                            width: double.infinity,
-                            child: FilledButton.icon(
-                              onPressed: _anyBusy ? null : _handleTryDemo,
-                              style: FilledButton.styleFrom(
-                                backgroundColor: Colors.white,
-                                foregroundColor: colors.primary,
-                              ),
-                              icon: _busyDemo
-                                  ? SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: colors.primary,
-                                      ),
-                                    )
-                                  : const Icon(Icons.play_arrow_rounded),
-                              label: Text(l10n.t('try_demo')),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-
-                  const SizedBox(height: 18),
-
-                  // Google Sign-In & Guest Card
-                  FadeSlideIn(
-                    delay: const Duration(milliseconds: 220),
-                    child: ClinicalCard(
-                      padding: const EdgeInsets.all(18),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          FilledButton.icon(
-                            onPressed: _anyBusy ? null : _handleGoogleSignIn,
-                            icon: _busyGoogle
+                    delay: const Duration(milliseconds: 150),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        BouncyTap(
+                          enabled: !_anyBusy,
+                          child: FilledButton.icon(
+                            onPressed: _anyBusy ? null : _handleTryDemo,
+                            icon: _busyDemo
                                 ? const SizedBox(
                                     width: 18,
                                     height: 18,
@@ -280,14 +216,25 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                                       color: Colors.white,
                                     ),
                                   )
-                                : const Icon(Icons.account_circle_outlined),
-                            label: Text(l10n.t('continue_google')),
+                                : const Icon(LucideIcons.sparkles, size: 19),
+                            label: Text(l10n.t('try_demo')),
                           ),
-                          const SizedBox(height: 12),
-                          OutlinedButton.icon(
-                            onPressed: _anyBusy ? null : _handleGuestSignIn,
-                            icon: _busyGuest
-                                ? SizedBox(
+                        ),
+                        const SizedBox(height: 12),
+                        BouncyTap(
+                          enabled: !_anyBusy,
+                          child: HecwaSurface(
+                            radius: 999,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 16,
+                            ),
+                            onTap: _anyBusy ? null : _handleGoogleSignIn,
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                if (_busyGoogle)
+                                  SizedBox(
                                     width: 18,
                                     height: 18,
                                     child: CircularProgressIndicator(
@@ -295,42 +242,59 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                                       color: colors.primary,
                                     ),
                                   )
-                                : const Icon(Icons.person_outline_rounded),
-                            label: Text(l10n.t('continue_guest')),
-                          ),
-                          if (_errorMessage != null) ...[
-                            const SizedBox(height: 12),
-                            Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: tokens.dangerBackground,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Text(
-                                _errorMessage!,
-                                style: context.textStyles.bodyMedium?.copyWith(
-                                  color: tokens.dangerForeground,
+                                else
+                                  Image.asset(
+                                    'assets/icons/google_g.png',
+                                    width: 20,
+                                    height: 20,
+                                    errorBuilder: (_, _, _) => Icon(
+                                      LucideIcons.circleUser,
+                                      size: 20,
+                                      color: colors.primary,
+                                    ),
+                                  ),
+                                const SizedBox(width: 10),
+                                Text(
+                                  l10n.t('continue_google'),
+                                  style: context.textStyles.labelLarge?.copyWith(
+                                    fontSize: 15,
+                                  ),
                                 ),
-                              ),
+                              ],
                             ),
-                          ],
-                        ],
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        TextButton(
+                          onPressed: _anyBusy ? null : _handleGuestSignIn,
+                          child: _busyGuest
+                              ? SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: colors.primary,
+                                  ),
+                                )
+                              : Text(l10n.t('continue_guest')),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  if (_errorMessage != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      _errorMessage!,
+                      textAlign: TextAlign.center,
+                      style: context.textStyles.bodyMedium?.copyWith(
+                        color: tokens.dangerForeground,
                       ),
                     ),
-                  ),
+                  ],
 
-                  const SizedBox(height: 18),
-
-                  // Replay Onboarding link + Disclaimer
-                  Center(
-                    child: TextButton.icon(
-                      onPressed: () => context.go('/onboarding'),
-                      icon: const Icon(Icons.auto_stories_outlined, size: 18),
-                      label: const Text('Replay Guided Tour'),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  MedicalDisclaimerBanner(text: l10n.t('disclaimer')),
+                  const SizedBox(height: 20),
+                  SubtleDisclaimerText(text: l10n.t('disclaimer')),
                 ],
               ),
             ),

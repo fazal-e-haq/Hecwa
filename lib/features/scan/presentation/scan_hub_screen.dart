@@ -5,6 +5,7 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../../core/ai/cloud_agent_service.dart';
 import '../../../core/database/local_db_repository.dart';
@@ -14,9 +15,8 @@ import '../../../core/state/app_providers.dart';
 import '../../../core/theme/hecwa_colors.dart';
 import '../../../core/widgets/hecwa_common_widgets.dart';
 
-/// Screen 3 — Smart Multilingual Document Scanner & Offline PK Same-Salt Finder.
-/// Supports Camera, Gallery, PDF upload, automatic 1280px/q85 compression,
-/// one-tap preloaded Pakistani demo samples, and live Vertex AI agent progress.
+/// Screen 3 — Focused, Serene Document Scanner + Bottom-Sheet PK Same-Salt Search.
+/// Zero nested cards, zero chip walls, clean Illustration Required slot.
 class ScanHubScreen extends ConsumerStatefulWidget {
   const ScanHubScreen({super.key});
 
@@ -28,42 +28,31 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
   final ImagePicker _picker = ImagePicker();
 
-  List<MedicineCatalogItem> _results = const [];
-  MedicineCatalogItem? _selectedMed;
-  List<MedicineCatalogItem> _alternatives = const [];
+  List<MedicineCatalogItem> _searchResults = const [];
   int _catalogCount = 0;
-
   bool _isAnalyzing = false;
   int _stageIndex = 0;
-  String? _compressionSummary;
-  String? _errorBanner;
+  String? _compressionInfo;
+  String? _errorMessage;
   Timer? _stageTimer;
 
   static const _agentStages = [
-    'Compressing document for fast 3G/4G upload...',
-    'Reading handwriting & clinical fields via Vertex AI Gemini 3.8 Flash...',
-    'Calling get_profile_context (active meds, allergies & age)...',
-    'Running deterministic duplicate-salt, allergy & interaction audit...',
-    'Matching verified Pakistani same-salt PKR alternatives...',
-    'Drafting Subah / Dopahar / Raat schedule for your confirmation...',
+    'Compressing document for 3G/4G networks...',
+    'Extracting handwriting via Vertex AI Gemini 3.8 Flash...',
+    'Loading family profile & active medication history...',
+    'Auditing duplicate salts, allergies & drug interactions...',
+    'Matching verified Pakistani same-salt PKR prices...',
   ];
 
   @override
   void initState() {
     super.initState();
-    _loadInitialCatalog();
+    _loadCount();
   }
 
-  Future<void> _loadInitialCatalog() async {
-    final db = ref.read(localDbProvider);
-    final count = await db.getMedicineCount();
-    final initial = await db.searchMedicines('');
-    if (mounted) {
-      setState(() {
-        _catalogCount = count;
-        _results = initial.take(6).toList();
-      });
-    }
+  Future<void> _loadCount() async {
+    final count = await ref.read(localDbProvider).getMedicineCount();
+    if (mounted) setState(() => _catalogCount = count);
   }
 
   void _startStageTicker() {
@@ -83,11 +72,8 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
   Future<FamilyProfile?> _ensureActiveProfile() async {
     var profile = ref.read(activeProfileProvider);
     if (profile != null) return profile;
-
-    // Auto-seed realistic Ammi profile if user entered directly without a profile yet.
     await ref.read(familyProfilesProvider.notifier).seedDemoHousehold();
-    profile = ref.read(activeProfileProvider);
-    return profile;
+    return ref.read(activeProfileProvider);
   }
 
   Future<void> _runScanPipeline({
@@ -99,8 +85,8 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
     final isOnline = ref.read(connectivityOnlineProvider).valueOrNull ?? true;
     if (!isOnline) {
       setState(() {
-        _errorBanner =
-            'You are currently offline. Cloud Vision OCR requires internet — you can still search all $_catalogCount Pakistani medicines and same-salt prices offline below.';
+        _errorMessage =
+            'You are currently offline. You can still search all $_catalogCount Pakistani medicines and same-salt prices below.';
       });
       return;
     }
@@ -110,8 +96,8 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
 
     setState(() {
       _isAnalyzing = true;
-      _errorBanner = null;
-      _compressionSummary = null;
+      _errorMessage = null;
+      _compressionInfo = null;
     });
     _startStageTicker();
 
@@ -124,8 +110,8 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
         payloadBytes = compressed.bytes;
         if (mounted) {
           setState(() {
-            _compressionSummary =
-                'Compressed ${compressed.originalKb} KB → ${compressed.compressedKb} KB (1280px q85)';
+            _compressionInfo =
+                'Optimized ${compressed.originalKb} KB → ${compressed.compressedKb} KB';
           });
         }
       }
@@ -148,11 +134,12 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
       if (mounted) {
         context.push('/scan/result');
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
-        setState(() {
-          _errorBanner = 'Scan analysis could not complete: $e';
-        });
+        setState(
+          () => _errorMessage =
+              'Could not complete cloud scan right now. Please verify Vertex AI API is enabled on hecwa-ai and try again.',
+        );
       }
     } finally {
       _stageTimer?.cancel();
@@ -174,14 +161,14 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
         mimeType: 'image/jpeg',
         documentHint: 'auto',
       );
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
-        setState(() => _errorBanner = 'Could not open image picker: $e');
+        setState(() => _errorMessage = 'Unable to access camera or gallery.');
       }
     }
   }
 
-  Future<void> _pickPdf() async {
+  Future<void> _pickFile() async {
     try {
       final file = await FilePicker.pickFile(
         type: FileType.custom,
@@ -195,9 +182,9 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
         mimeType: isPdf ? 'application/pdf' : 'image/jpeg',
         documentHint: isPdf ? 'lab' : 'auto',
       );
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
-        setState(() => _errorBanner = 'Could not pick file: $e');
+        setState(() => _errorMessage = 'Unable to read selected file.');
       }
     }
   }
@@ -213,29 +200,97 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
   }
 
   Future<void> _onSearch(String query) async {
-    final db = ref.read(localDbProvider);
-    final list = await db.searchMedicines(query);
-    if (mounted) {
-      setState(() {
-        _results = list;
-        _selectedMed = null;
-        _alternatives = const [];
-      });
+    if (query.trim().isEmpty) {
+      setState(() => _searchResults = const []);
+      return;
     }
+    final list = await ref.read(localDbProvider).searchMedicines(query);
+    if (mounted) setState(() => _searchResults = list.take(6).toList());
   }
 
-  Future<void> _inspectSameSalt(MedicineCatalogItem med) async {
-    final db = ref.read(localDbProvider);
-    final alts = await db.findSameSaltAlternatives(
-      salt: med.salt,
-      strength: med.strength,
+  Future<void> _showSameSaltSheet(MedicineCatalogItem med) async {
+    final alts = await ref
+        .read(localDbProvider)
+        .findSameSaltAlternatives(salt: med.salt, strength: med.strength);
+    if (!mounted) return;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) {
+        final tokens = ctx.hecwaColors;
+        final colors = ctx.colors;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(24, 14, 24, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SheetHandle(),
+              Text(
+                '${med.brand} ${med.strength}',
+                style: ctx.textStyles.headlineSmall,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Active salt: ${med.salt} · ${med.form}',
+                style: ctx.textStyles.bodyMedium,
+              ),
+              const SizedBox(height: 18),
+              ...alts.map((alt) {
+                final diff = med.officialPricePkr - alt.officialPricePkr;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${alt.brand} ${alt.strength}',
+                              style: ctx.textStyles.titleMedium,
+                            ),
+                            Text(
+                              '${alt.manufacturer} · ${alt.packSize}',
+                              style: ctx.textStyles.bodyMedium,
+                            ),
+                          ],
+                        ),
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            'Rs. ${alt.officialPricePkr}',
+                            style: ctx.textStyles.titleMedium?.copyWith(
+                              color: colors.primary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          if (diff > 0)
+                            Text(
+                              'Save Rs. $diff',
+                              style: ctx.textStyles.labelSmall?.copyWith(
+                                color: tokens.safeForeground,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              }),
+              const SizedBox(height: 8),
+              SubtleDisclaimerText(
+                text: ref.read(l10nProvider).t('confirm_doctor'),
+              ),
+            ],
+          ),
+        );
+      },
     );
-    if (mounted) {
-      setState(() {
-        _selectedMed = med;
-        _alternatives = alts;
-      });
-    }
   }
 
   @override
@@ -254,210 +309,151 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
     final tokens = context.hecwaColors;
 
     return Scaffold(
-      backgroundColor: colors.surface,
+      backgroundColor: tokens.canvas,
       appBar: AppBar(
         title: Text(l10n.t('scan_parchi')),
         actions: [
           if (latestResult != null)
-            TextButton.icon(
+            TextButton(
               onPressed: () => context.push('/scan/result'),
-              icon: const Icon(Icons.history_rounded, size: 18),
-              label: const Text('Last Result'),
+              child: const Text('Last Result'),
             ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 10),
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+        padding: const EdgeInsets.fromLTRB(22, 10, 22, 120),
         children: [
-          // Live AI Agent Analysis Progress Overlay
-          if (_isAnalyzing)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 16),
-              child: ClinicalCard(
-                backgroundColor: tokens.primarySoftTint.withValues(alpha: 0.45),
-                borderColor: colors.primary,
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.6,
-                            color: colors.primary,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            'Hecwa AI Agent Running...',
-                            style: context.textStyles.titleMedium?.copyWith(
-                              color: colors.primary,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                        const StatusPillBadge(
-                          label: 'Vertex AI',
-                          tone: ClinicalTone.primary,
-                          compact: true,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      _agentStages[_stageIndex],
-                      style: context.textStyles.bodyLarge,
-                    ),
-                    if (_compressionSummary != null) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        _compressionSummary!,
-                        style: context.textStyles.labelMedium?.copyWith(
-                          color: tokens.safeForeground,
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 12),
-                    LinearProgressIndicator(
-                      value: (_stageIndex + 1) / _agentStages.length,
-                      color: colors.primary,
-                      backgroundColor: colors.surfaceContainerLowest,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-
-          if (_errorBanner != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 14),
-              child: ClinicalCard(
-                backgroundColor: tokens.dangerBackground,
-                borderColor: tokens.dangerForeground.withValues(alpha: 0.35),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      Icons.error_outline_rounded,
-                      color: tokens.dangerForeground,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        _errorBanner!,
-                        style: context.textStyles.bodyMedium?.copyWith(
-                          color: tokens.dangerForeground,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-
-          // Main Camera / Gallery / PDF Capture Card
-          FadeSlideIn(
-            child: ClinicalCard(
-              padding: const EdgeInsets.all(20),
+          // Live AI Progress State
+          if (_isAnalyzing) ...[
+            HecwaSurface(
+              color: tokens.primarySoftTint,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      Container(
-                        width: 48,
-                        height: 48,
-                        decoration: BoxDecoration(
-                          color: tokens.primarySoftTint,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Icon(
-                          Icons.document_scanner_rounded,
+                      SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.4,
                           color: colors.primary,
-                          size: 26,
                         ),
                       ),
-                      const SizedBox(width: 14),
+                      const SizedBox(width: 12),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Multilingual Parchi & Lab Scanner',
-                              style: context.textStyles.titleLarge,
-                            ),
-                            Text(
-                              'Auditing for: ${activeProfile?.name ?? 'Ammi'} · Auto-compressed for 3G/4G',
-                              style: context.textStyles.bodyMedium,
-                            ),
-                          ],
+                        child: Text(
+                          'Analyzing with Vertex AI...',
+                          style: context.textStyles.titleMedium?.copyWith(
+                            color: colors.primary,
+                          ),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 14),
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: colors.surface,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: tokens.cardBorder),
+                  const SizedBox(height: 12),
+                  Text(
+                    _agentStages[_stageIndex],
+                    style: context.textStyles.bodyLarge,
+                  ),
+                  if (_compressionInfo != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      _compressionInfo!,
+                      style: context.textStyles.labelSmall?.copyWith(
+                        color: colors.primary,
+                      ),
                     ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.wb_incandescent_outlined,
-                          size: 18,
-                          color: colors.primary,
-                        ),
-                        const SizedBox(width: 8),
+                  ],
+                  const SizedBox(height: 14),
+                  LinearProgressIndicator(
+                    value: (_stageIndex + 1) / _agentStages.length,
+                    color: colors.primary,
+                    backgroundColor: Colors.white.withValues(alpha: 0.7),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+          ],
+
+          if (_errorMessage != null) ...[
+            HecwaSurface(
+              color: tokens.dangerBackground,
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                _errorMessage!,
+                style: context.textStyles.bodyMedium?.copyWith(
+                  color: tokens.dangerForeground,
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+          ],
+
+          // Clean Scanner Capture Stage
+          FadeSlideIn(
+            child: HecwaSurface(
+              padding: const EdgeInsets.all(22),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const HecwaAssetSlot(
+                    assetPath: 'assets/illustrations/scanner_guide.png',
+                    label: 'Parchi & Lab Report Scanner Art',
+                    dimensionsHint: '520×320',
+                    width: double.infinity,
+                    height: 164,
+                    radius: 20,
+                  ),
+                  const SizedBox(height: 18),
+                  Text(
+                    'Auditing for ${activeProfile?.name.split(' ').first ?? 'Ammi'}',
+                    textAlign: TextAlign.center,
+                    style: context.textStyles.titleLarge,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Place flat in bright light. Unclear handwriting is flagged for your confirmation.',
+                    textAlign: TextAlign.center,
+                    style: context.textStyles.bodyMedium,
+                  ),
+                  const SizedBox(height: 20),
+                  FilledButton.icon(
+                    onPressed: _isAnalyzing
+                        ? null
+                        : () => _pickImage(
+                            kIsWeb ? ImageSource.gallery : ImageSource.camera,
+                          ),
+                    icon: Icon(
+                      kIsWeb ? LucideIcons.upload : LucideIcons.camera,
+                      size: 19,
+                    ),
+                    label: Text(kIsWeb ? 'Upload Prescription or Lab' : 'Scan with Camera'),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      if (!kIsWeb) ...[
                         Expanded(
-                          child: Text(
-                            'Lighting tip: Place the parchi flat in bright light. Unclear handwriting is flagged for your confirmation rather than guessed.',
-                            style: context.textStyles.bodyMedium?.copyWith(
-                              fontSize: 12.5,
-                            ),
+                          child: OutlinedButton.icon(
+                            onPressed: _isAnalyzing
+                                ? null
+                                : () => _pickImage(ImageSource.gallery),
+                            icon: const Icon(LucideIcons.image, size: 17),
+                            label: const Text('Gallery'),
                           ),
                         ),
+                        const SizedBox(width: 10),
                       ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: [
-                      if (!kIsWeb)
-                        FilledButton.icon(
-                          onPressed: _isAnalyzing
-                              ? null
-                              : () => _pickImage(ImageSource.camera),
-                          icon: const Icon(Icons.camera_alt_outlined),
-                          label: const Text('Camera Scan'),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _isAnalyzing ? null : _pickFile,
+                          icon: const Icon(LucideIcons.fileText, size: 17),
+                          label: const Text('PDF / File'),
                         ),
-                      FilledButton.icon(
-                        onPressed: _isAnalyzing
-                            ? null
-                            : () => _pickImage(ImageSource.gallery),
-                        style: kIsWeb
-                            ? null
-                            : FilledButton.styleFrom(
-                                backgroundColor: tokens.primarySoftTint,
-                                foregroundColor: colors.primary,
-                              ),
-                        icon: const Icon(Icons.photo_library_outlined),
-                        label: Text(kIsWeb ? 'Upload Image' : 'Gallery'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: _isAnalyzing ? null : _pickPdf,
-                        icon: const Icon(Icons.picture_as_pdf_outlined),
-                        label: const Text('Upload PDF / Image'),
                       ),
                     ],
                   ),
@@ -466,97 +462,54 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
             ),
           ),
 
-          const SizedBox(height: 18),
+          const SizedBox(height: 26),
 
-          // Preloaded Pakistani Demo Samples (One-Tap Judge Experience!)
+          // Preloaded Pakistani Demo Samples (Clean 2-row cards, zero chip clutter)
           FadeSlideIn(
             delay: const Duration(milliseconds: 70),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Try Preloaded Pakistani Samples',
-                    style: context.textStyles.titleLarge,
-                  ),
-                ),
-                const StatusPillBadge(
-                  label: '1-Tap Live AI',
-                  tone: ClinicalTone.primary,
-                  compact: true,
-                ),
-              ],
+            child: Text(
+              'Try Sample Documents',
+              style: context.textStyles.titleLarge,
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           FadeSlideIn(
-            delay: const Duration(milliseconds: 110),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final sideBySide = constraints.maxWidth >= 600;
-                final parchiCard = _DemoSampleCard(
+            delay: const Duration(milliseconds: 100),
+            child: Column(
+              children: [
+                _CleanSampleRow(
                   assetPath: 'assets/demo_samples/sample_parchi_1.jpg',
-                  title: 'Handwritten Parchi (Al-Shifa Clinic)',
-                  subtitle:
-                      'Triggers Duplicate Metformin, Penicillin Allergy Alert & Rs. 300+ PKR savings',
-                  badge: 'Prescription',
+                  title: 'Al-Shifa Handwritten Parchi',
+                  subtitle: 'Tests duplicate Metformin, Penicillin allergy & PKR savings',
                   disabled: _isAnalyzing,
                   onTap: () => _runSampleAsset(
                     'assets/demo_samples/sample_parchi_1.jpg',
                     'prescription',
                   ),
-                );
-                final labCard = _DemoSampleCard(
+                ),
+                const SizedBox(height: 10),
+                _CleanSampleRow(
                   assetPath: 'assets/demo_samples/sample_lab_report_1.jpg',
-                  title: 'Pathology Lab Report (Chughtai Lab)',
-                  subtitle:
-                      'Fasting Sugar, HbA1c, CBC & Cholesterol status breakdown with voice',
-                  badge: 'Lab Report',
+                  title: 'Chughtai Diagnostic Lab Report',
+                  subtitle: 'Fasting sugar, HbA1c, CBC & cholesterol explained',
                   disabled: _isAnalyzing,
                   onTap: () => _runSampleAsset(
                     'assets/demo_samples/sample_lab_report_1.jpg',
                     'lab',
                   ),
-                );
-
-                if (sideBySide) {
-                  return Row(
-                    children: [
-                      Expanded(child: parchiCard),
-                      const SizedBox(width: 12),
-                      Expanded(child: labCard),
-                    ],
-                  );
-                }
-                return Column(
-                  children: [
-                    parchiCard,
-                    const SizedBox(height: 10),
-                    labCard,
-                  ],
-                );
-              },
+                ),
+              ],
             ),
           ),
 
-          const SizedBox(height: 22),
+          const SizedBox(height: 26),
 
-          // Live Grounded Pakistani Same-Salt Medicine Finder (Works 100% Offline!)
+          // Quiet Offline Same-Salt Medicine Finder
           FadeSlideIn(
-            delay: const Duration(milliseconds: 150),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Grounded PK Same-Salt Finder',
-                    style: context.textStyles.titleLarge,
-                  ),
-                ),
-                StatusPillBadge(
-                  label: '$_catalogCount PK Brands Offline',
-                  tone: ClinicalTone.safe,
-                  compact: true,
-                ),
-              ],
+            delay: const Duration(milliseconds: 140),
+            child: Text(
+              'Check Same-Salt Prices Offline',
+              style: context.textStyles.titleLarge,
             ),
           ),
           const SizedBox(height: 10),
@@ -564,178 +517,76 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
             controller: _searchCtrl,
             onChanged: _onSearch,
             decoration: InputDecoration(
-              hintText:
-                  'Search brand or salt (e.g. Glucophage, Norvasc, Augmentin, Lipitor)',
-              prefixIcon: Icon(Icons.search_rounded, color: colors.primary),
+              hintText: 'Search $_catalogCount Pakistani brands (e.g. Norvasc, Lipitor)',
+              prefixIcon: Icon(
+                LucideIcons.search,
+                size: 19,
+                color: tokens.textMuted,
+              ),
               suffixIcon: _searchCtrl.text.isNotEmpty
                   ? IconButton(
                       onPressed: () {
                         _searchCtrl.clear();
                         _onSearch('');
                       },
-                      icon: const Icon(Icons.clear_rounded),
+                      icon: const Icon(LucideIcons.x, size: 18),
                     )
                   : null,
             ),
           ),
-
-          if (_selectedMed != null) ...[
-            const SizedBox(height: 14),
-            ClinicalCard(
-              backgroundColor: tokens.safeBackground.withValues(alpha: 0.45),
-              borderColor: tokens.safeForeground.withValues(alpha: 0.35),
+          if (_searchResults.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            HecwaSurface(
+              padding: const EdgeInsets.symmetric(vertical: 6),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+                children: _searchResults.asMap().entries.map((entry) {
+                  final med = entry.value;
+                  return Column(
                     children: [
-                      Icon(
-                        Icons.savings_outlined,
-                        color: tokens.safeForeground,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Same-Salt Alternatives for ${_selectedMed!.brand} (${_selectedMed!.salt} ${_selectedMed!.strength})',
+                      ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 4,
+                        ),
+                        title: Text(
+                          '${med.brand} ${med.strength}',
+                          style: context.textStyles.titleMedium,
+                        ),
+                        subtitle: Text(
+                          '${med.salt} · ${med.manufacturer}',
+                          style: context.textStyles.bodyMedium,
+                        ),
+                        trailing: Text(
+                          'Rs. ${med.officialPricePkr}',
                           style: context.textStyles.titleMedium?.copyWith(
-                            color: tokens.safeForeground,
+                            color: colors.primary,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
+                        onTap: () => _showSameSaltSheet(med),
                       ),
+                      if (entry.key < _searchResults.length - 1)
+                        const Divider(indent: 18, endIndent: 18),
                     ],
-                  ),
-                  const SizedBox(height: 10),
-                  ..._alternatives.map((alt) {
-                    final diff =
-                        _selectedMed!.officialPricePkr - alt.officialPricePkr;
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: colors.surfaceContainerLowest,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: tokens.cardBorder),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${alt.brand} ${alt.strength} (${alt.form})',
-                                    style: context.textStyles.titleMedium,
-                                  ),
-                                  Text(
-                                    '${alt.manufacturer} · ${alt.drapRegNo} · ${alt.packSize}',
-                                    style: context.textStyles.bodyMedium
-                                        ?.copyWith(fontSize: 12),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text(
-                                  'Rs. ${alt.officialPricePkr}',
-                                  style: context.textStyles.titleMedium
-                                      ?.copyWith(
-                                        color: colors.primary,
-                                        fontWeight: FontWeight.w800,
-                                      ),
-                                ),
-                                if (diff > 0)
-                                  StatusPillBadge(
-                                    label: 'Save Rs. $diff',
-                                    tone: ClinicalTone.safe,
-                                    compact: true,
-                                  ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  }),
-                  Text(
-                    l10n.t('confirm_doctor'),
-                    style: context.textStyles.labelMedium?.copyWith(
-                      color: tokens.textSecondary,
-                    ),
-                  ),
-                ],
+                  );
+                }).toList(),
               ),
             ),
           ],
 
-          const SizedBox(height: 12),
-          ..._results.map((med) {
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: ClinicalCard(
-                onTap: () => _inspectSameSalt(med),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 12,
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${med.brand} ${med.strength}',
-                            style: context.textStyles.titleMedium,
-                          ),
-                          Text(
-                            '${med.salt} · ${med.manufacturer}',
-                            style: context.textStyles.bodyMedium?.copyWith(
-                              fontSize: 12.5,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Text(
-                          'Rs. ${med.officialPricePkr}',
-                          style: context.textStyles.titleMedium?.copyWith(
-                            color: colors.primary,
-                          ),
-                        ),
-                        Text(
-                          'Compare salt →',
-                          style: context.textStyles.labelSmall?.copyWith(
-                            color: colors.primary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }),
-
-          const SizedBox(height: 12),
-          MedicalDisclaimerBanner(text: l10n.t('disclaimer')),
+          const SizedBox(height: 18),
+          SubtleDisclaimerText(text: l10n.t('disclaimer')),
         ],
       ),
     );
   }
 }
 
-class _DemoSampleCard extends StatelessWidget {
-  const _DemoSampleCard({
+class _CleanSampleRow extends StatelessWidget {
+  const _CleanSampleRow({
     required this.assetPath,
     required this.title,
     required this.subtitle,
-    required this.badge,
     required this.disabled,
     required this.onTap,
   });
@@ -743,44 +594,38 @@ class _DemoSampleCard extends StatelessWidget {
   final String assetPath;
   final String title;
   final String subtitle;
-  final String badge;
   final bool disabled;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.colors;
-    return ClinicalCard(
+    final tokens = context.hecwaColors;
+    return HecwaSurface(
+      radius: 22,
+      padding: const EdgeInsets.all(14),
       onTap: disabled ? null : onTap,
-      padding: const EdgeInsets.all(12),
       child: Row(
         children: [
           ClipRRect(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(14),
             child: Image.asset(
               assetPath,
-              width: 64,
-              height: 82,
+              width: 56,
+              height: 68,
               fit: BoxFit.cover,
               errorBuilder: (_, _, _) => Container(
-                width: 64,
-                height: 82,
-                color: colors.surfaceContainerLow,
-                child: Icon(Icons.description_outlined, color: colors.primary),
+                width: 56,
+                height: 68,
+                color: tokens.slotBackground,
+                child: Icon(LucideIcons.fileText, color: context.colors.primary),
               ),
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                StatusPillBadge(
-                  label: badge,
-                  tone: ClinicalTone.primary,
-                  compact: true,
-                ),
-                const SizedBox(height: 6),
                 Text(
                   title,
                   maxLines: 1,
@@ -792,12 +637,17 @@ class _DemoSampleCard extends StatelessWidget {
                   subtitle,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: context.textStyles.bodyMedium?.copyWith(fontSize: 12),
+                  style: context.textStyles.bodyMedium,
                 ),
               ],
             ),
           ),
-          Icon(Icons.play_circle_fill_rounded, color: colors.primary, size: 28),
+          const SizedBox(width: 8),
+          Icon(
+            LucideIcons.chevronRight,
+            size: 20,
+            color: tokens.textMuted,
+          ),
         ],
       ),
     );

@@ -1,159 +1,260 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
+import '../../../core/ai/cloud_agent_service.dart';
 import '../../../core/models/hecwa_models.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/theme/hecwa_colors.dart';
 import '../../../core/widgets/hecwa_common_widgets.dart';
 
-/// Screen 8 — Sehat File (Family Health Timeline & Vital Readings Log).
-/// Wired to SQLite + Firestore now; interactive fl_chart trend graphs layer in Day 3.
-class SehatFileScreen extends ConsumerWidget {
+/// Screen 8 — Airy Sehat File (Vitals | Scans segmented view + clean Log Vital bottom sheet).
+class SehatFileScreen extends ConsumerStatefulWidget {
   const SehatFileScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SehatFileScreen> createState() => _SehatFileScreenState();
+}
+
+class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
+  int _tab = 0; // 0 = Vitals, 1 = Scans
+
+  @override
+  Widget build(BuildContext context) {
     final l10n = ref.watch(l10nProvider);
     final activeProfile = ref.watch(activeProfileProvider);
-    final vitalsAsync = ref.watch(activeProfileVitalsProvider);
+    final vitals = ref.watch(activeProfileVitalsProvider).valueOrNull ?? const [];
+    final scans = ref.watch(activeProfileScansProvider).valueOrNull ?? const [];
     final colors = context.colors;
     final tokens = context.hecwaColors;
 
     return Scaffold(
-      backgroundColor: colors.surface,
+      backgroundColor: tokens.canvas,
       appBar: AppBar(
+        leading: IconButton(
+          onPressed: () => context.go('/home'),
+          icon: const Icon(LucideIcons.arrowLeft, size: 21),
+        ),
         title: Text(
-          '${l10n.t('nav_records')}${activeProfile != null ? ' · ${activeProfile.name.split(' ').first}' : ''}',
+          activeProfile != null
+              ? '${activeProfile.name.split(' ').first}\'s Sehat File'
+              : l10n.t('nav_records'),
         ),
         actions: [
           if (activeProfile != null)
             TextButton.icon(
-              onPressed: () => _openLogVitalDialog(context, ref, activeProfile),
-              icon: const Icon(Icons.add_chart_rounded),
-              label: const Text('Log Vital'),
+              onPressed: () => _openLogVitalSheet(context, activeProfile),
+              icon: const Icon(LucideIcons.plus, size: 17),
+              label: const Text('Log'),
             ),
           const SizedBox(width: 8),
         ],
       ),
-      body: vitalsAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Error loading records: $e')),
-        data: (vitals) {
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-            children: [
-              FadeSlideIn(
-                child: ClinicalCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.monitor_heart_outlined,
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(22, 10, 22, 120),
+        children: [
+          // Clean Pill Segmented Switcher
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: tokens.surfaceElevated,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Row(
+              children: [
+                _SegmentBtn(
+                  label: 'Vitals (${vitals.length})',
+                  selected: _tab == 0,
+                  onTap: () => setState(() => _tab = 0),
+                ),
+                _SegmentBtn(
+                  label: 'Scans (${scans.length})',
+                  selected: _tab == 1,
+                  onTap: () => setState(() => _tab = 1),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 22),
+
+          if (_tab == 0) ...[
+            if (vitals.isEmpty)
+              HecwaSurface(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  children: [
+                    const HecwaAssetSlot(
+                      assetPath: 'assets/illustrations/empty_records.png',
+                      label: 'No Vital Readings Yet',
+                      dimensionsHint: '400×300',
+                      width: 210,
+                      height: 144,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Track Blood Sugar & BP Trends',
+                      style: context.textStyles.titleMedium,
+                    ),
+                  ],
+                ),
+              )
+            else
+              ...vitals.map((v) {
+                final dateStr = DateFormat('d MMM · h:mm a').format(
+                  DateTime.fromMillisecondsSinceEpoch(v.takenAt),
+                );
+                final isHigh =
+                    (v.type == 'sugar' && v.value >= 160) ||
+                    (v.type == 'bp' && v.value >= 140);
+                final reading = v.type == 'bp' && v.secondaryValue != null
+                    ? '${v.value.toInt()}/${v.secondaryValue!.toInt()}'
+                    : v.value.toStringAsFixed(v.value % 1 == 0 ? 0 : 1);
+
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: HecwaSurface(
+                    radius: 22,
+                    padding: const EdgeInsets.all(18),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 46,
+                          height: 46,
+                          decoration: BoxDecoration(
+                            color: isHigh
+                                ? tokens.cautionBackground
+                                : tokens.primarySoftTint,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            v.type == 'bp'
+                                ? LucideIcons.heartPulse
+                                : LucideIcons.droplets,
+                            size: 20,
+                            color: isHigh
+                                ? tokens.cautionForeground
+                                : colors.primary,
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${v.type.toUpperCase()} · $dateStr',
+                                style: context.textStyles.labelSmall,
+                              ),
+                              const SizedBox(height: 3),
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.baseline,
+                                textBaseline: TextBaseline.alphabetic,
+                                children: [
+                                  Text(
+                                    reading,
+                                    style: context.textStyles.headlineSmall,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    v.unit,
+                                    style: context.textStyles.bodyMedium,
+                                  ),
+                                ],
+                              ),
+                              if (v.note.isNotEmpty)
+                                Text(
+                                  v.note,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: context.textStyles.bodyMedium,
+                                ),
+                            ],
+                          ),
+                        ),
+                        InlineStatusDot(
+                          label: isHigh ? 'Monitor' : 'Normal',
+                          color: isHigh
+                              ? tokens.cautionForeground
+                              : tokens.safeForeground,
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }),
+          ] else ...[
+            if (scans.isEmpty)
+              HecwaSurface(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  children: [
+                    const HecwaAssetSlot(
+                      assetPath: 'assets/illustrations/empty_records.png',
+                      label: 'No Saved Scans Yet',
+                      dimensionsHint: '400×300',
+                      width: 210,
+                      height: 144,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Scanned parchis & lab reports appear here',
+                      style: context.textStyles.titleMedium,
+                    ),
+                    const SizedBox(height: 14),
+                    FilledButton(
+                      onPressed: () => context.go('/scan'),
+                      child: const Text('Scan Document'),
+                    ),
+                  ],
+                ),
+              )
+            else
+              ...scans.map((scan) {
+                final dateStr = DateFormat('d MMM yyyy').format(
+                  DateTime.fromMillisecondsSinceEpoch(scan.createdAt),
+                );
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: HecwaSurface(
+                    radius: 22,
+                    padding: const EdgeInsets.all(18),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${scan.type.toUpperCase()} · $dateStr',
+                          style: context.textStyles.labelSmall?.copyWith(
                             color: colors.primary,
                           ),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Recorded Vitals (SQLite + Firestore Sync)',
-                            style: context.textStyles.titleMedium,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Log blood sugar, BP, HbA1c, or cholesterol readings offline or online. Interactive trend charts activate in Day 3.',
-                        style: context.textStyles.bodyMedium,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              if (vitals.isEmpty)
-                ClinicalCard(
-                  child: Text(
-                    'No vital readings recorded for this profile yet.',
-                    style: context.textStyles.bodyMedium,
-                  ),
-                )
-              else
-                ...vitals.map((v) {
-                  final dateStr = DateFormat('d MMM, h:mm a').format(
-                    DateTime.fromMillisecondsSinceEpoch(v.takenAt),
-                  );
-                  final isHigh = (v.type == 'sugar' && v.value >= 160) ||
-                      (v.type == 'bp' && v.value >= 140);
-                  final displayValue = v.type == 'bp' && v.secondaryValue != null
-                      ? '${v.value.toInt()}/${v.secondaryValue!.toInt()} ${v.unit}'
-                      : '${v.value.toStringAsFixed(v.value % 1 == 0 ? 0 : 1)} ${v.unit}';
-
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: ClinicalCard(
-                      padding: const EdgeInsets.all(14),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 44,
-                            height: 44,
-                            decoration: BoxDecoration(
-                              color: isHigh
-                                  ? tokens.cautionBackground
-                                  : tokens.safeBackground,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Icon(
-                              v.type == 'bp'
-                                  ? Icons.favorite_outline_rounded
-                                  : Icons.water_drop_outlined,
-                              color: isHigh
-                                  ? tokens.cautionForeground
-                                  : tokens.safeForeground,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '${v.type.toUpperCase()} · $displayValue',
-                                  style: context.textStyles.titleMedium,
-                                ),
-                                Text(
-                                  '$dateStr · Source: ${v.source}${v.note.isNotEmpty ? ' · ${v.note}' : ''}',
-                                  style: context.textStyles.bodyMedium
-                                      ?.copyWith(fontSize: 12.5),
-                                ),
-                              ],
-                            ),
-                          ),
-                          StatusPillBadge(
-                            label: isHigh ? 'Monitor' : 'Normal',
-                            tone: isHigh
-                                ? ClinicalTone.caution
-                                : ClinicalTone.safe,
-                            compact: true,
-                          ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          scan.summaryLocalized.isNotEmpty
+                              ? scan.summaryLocalized
+                              : scan.summaryEn,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.textStyles.bodyLarge,
+                        ),
+                      ],
                     ),
-                  );
-                }),
-              const SizedBox(height: 12),
-              MedicalDisclaimerBanner(text: l10n.t('disclaimer')),
-            ],
-          );
-        },
+                  ),
+                );
+              }),
+          ],
+
+          const SizedBox(height: 16),
+          SubtleDisclaimerText(text: l10n.t('disclaimer')),
+        ],
       ),
     );
   }
 
-  Future<void> _openLogVitalDialog(
+  Future<void> _openLogVitalSheet(
     BuildContext context,
-    WidgetRef ref,
     FamilyProfile profile,
   ) async {
     var type = 'sugar';
@@ -161,15 +262,25 @@ class SehatFileScreen extends ConsumerWidget {
     final secondaryCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
 
-    await showDialog<void>(
+    await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Log Vital Reading'),
-          content: SingleChildScrollView(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            24,
+            14,
+            24,
+            MediaQuery.of(ctx).viewInsets.bottom + 28,
+          ),
+          child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                const SheetHandle(),
+                Text('Log Vital Reading', style: ctx.textStyles.headlineSmall),
+                const SizedBox(height: 16),
                 DropdownButtonFormField<String>(
                   initialValue: type,
                   decoration: const InputDecoration(labelText: 'Vital Type'),
@@ -189,7 +300,7 @@ class SehatFileScreen extends ConsumerWidget {
                     ),
                   ],
                   onChanged: (v) {
-                    if (v != null) setDialogState(() => type = v);
+                    if (v != null) setModalState(() => type = v);
                   },
                 ),
                 const SizedBox(height: 12),
@@ -199,7 +310,7 @@ class SehatFileScreen extends ConsumerWidget {
                     decimal: true,
                   ),
                   decoration: InputDecoration(
-                    labelText: type == 'bp' ? 'Systolic (Top)' : 'Reading Value',
+                    labelText: type == 'bp' ? 'Systolic (Top)' : 'Value',
                   ),
                 ),
                 if (type == 'bp') ...[
@@ -219,45 +330,79 @@ class SehatFileScreen extends ConsumerWidget {
                     labelText: 'Note (e.g. Fasting morning)',
                   ),
                 ),
+                const SizedBox(height: 20),
+                FilledButton(
+                  onPressed: () async {
+                    final val = double.tryParse(valueCtrl.text.trim());
+                    if (val == null || val <= 0) return;
+                    final now = DateTime.now().millisecondsSinceEpoch;
+                    final unit = switch (type) {
+                      'bp' => 'mmHg',
+                      'hba1c' => '%',
+                      _ => 'mg/dL',
+                    };
+                    final record = VitalRecord(
+                      id: 'vital_${const Uuid().v4().substring(0, 8)}',
+                      profileId: profile.id,
+                      type: type,
+                      value: val,
+                      secondaryValue: type == 'bp'
+                          ? double.tryParse(secondaryCtrl.text.trim())
+                          : null,
+                      unit: unit,
+                      source: 'manual',
+                      note: noteCtrl.text.trim(),
+                      takenAt: now,
+                      updatedAt: now,
+                    );
+                    await ref.read(syncServiceProvider).saveVital(record);
+                    ref.invalidate(activeProfileVitalsProvider);
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
+                  child: const Text('Save Reading'),
+                ),
               ],
             ),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
+        ),
+      ),
+    );
+  }
+}
+
+class _SegmentBtn extends StatelessWidget {
+  const _SegmentBtn({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: BouncyTap(
+        scale: 0.96,
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          padding: const EdgeInsets.symmetric(vertical: 11),
+          decoration: BoxDecoration(
+            color: selected ? context.colors.primary : Colors.transparent,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: context.textStyles.labelLarge?.copyWith(
+              color: selected
+                  ? Colors.white
+                  : context.hecwaColors.textSecondary,
             ),
-            FilledButton(
-              onPressed: () async {
-                final val = double.tryParse(valueCtrl.text.trim());
-                if (val == null || val <= 0) return;
-                final now = DateTime.now().millisecondsSinceEpoch;
-                final unit = switch (type) {
-                  'bp' => 'mmHg',
-                  'hba1c' => '%',
-                  _ => 'mg/dL',
-                };
-                final record = VitalRecord(
-                  id: 'vital_${const Uuid().v4().substring(0, 8)}',
-                  profileId: profile.id,
-                  type: type,
-                  value: val,
-                  secondaryValue: type == 'bp'
-                      ? double.tryParse(secondaryCtrl.text.trim())
-                      : null,
-                  unit: unit,
-                  source: 'manual',
-                  note: noteCtrl.text.trim(),
-                  takenAt: now,
-                  updatedAt: now,
-                );
-                await ref.read(syncServiceProvider).saveVital(record);
-                ref.invalidate(activeProfileVitalsProvider);
-                if (ctx.mounted) Navigator.pop(ctx);
-              },
-              child: const Text('Save'),
-            ),
-          ],
+          ),
         ),
       ),
     );

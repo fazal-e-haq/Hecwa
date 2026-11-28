@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 import '../../../core/ai/cloud_agent_service.dart';
@@ -9,9 +10,8 @@ import '../../../core/state/app_providers.dart';
 import '../../../core/theme/hecwa_colors.dart';
 import '../../../core/widgets/hecwa_common_widgets.dart';
 
-/// Screen 5 — Human-in-the-Loop Schedule Review & Confirm Screen.
-/// Nothing is saved to SQLite/Firestore or alarms until the user reviews,
-/// optionally edits times/food/duration, and taps "Confirm & Set Reminders".
+/// Screen 5 — Clean Human-in-the-Loop Schedule Review & Confirm Screen.
+/// Nothing persists until the user reviews, optionally edits, and taps Confirm.
 class ScheduleReviewScreen extends ConsumerStatefulWidget {
   const ScheduleReviewScreen({super.key, this.overrideDrafts});
 
@@ -82,7 +82,7 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
     final selected = _drafts.where((d) => d.included).toList();
     if (selected.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Select at least one medicine to schedule.')),
+        const SnackBar(content: Text('Select at least one medicine to confirm.')),
       );
       return;
     }
@@ -120,7 +120,7 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Confirmed ${selected.length} medication schedules synced to Firestore & local tracker!',
+              'Confirmed ${selected.length} schedules & synced to tracker.',
             ),
           ),
         );
@@ -138,50 +138,50 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
     final tokens = context.hecwaColors;
 
     return Scaffold(
-      backgroundColor: colors.surface,
-      appBar: AppBar(title: const Text('Review & Confirm Schedule')),
+      backgroundColor: tokens.canvas,
+      appBar: AppBar(title: const Text('Review Schedule')),
+      bottomNavigationBar: _drafts.isEmpty
+          ? null
+          : SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(22, 8, 22, 16),
+                child: FilledButton(
+                  onPressed: _saving ? null : _confirmAndSave,
+                  child: _saving
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('Confirm & Set Reminders'),
+                ),
+              ),
+            ),
       body: _drafts.isEmpty
           ? Center(
-              child: ClinicalCard(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text('No draft schedule items available.'),
-                    const SizedBox(height: 12),
-                    FilledButton(
-                      onPressed: () => context.go('/scan'),
-                      child: const Text('Scan a Parchi'),
-                    ),
-                  ],
-                ),
+              child: FilledButton(
+                onPressed: () => context.go('/scan'),
+                child: const Text('Scan a Parchi'),
               ),
             )
           : ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+              padding: const EdgeInsets.fromLTRB(22, 8, 22, 32),
               children: [
-                ClinicalCard(
-                  backgroundColor: tokens.primarySoftTint.withValues(alpha: 0.4),
-                  borderColor: colors.primary.withValues(alpha: 0.35),
-                  child: Row(
-                    children: [
-                      Icon(Icons.fact_check_outlined, color: colors.primary),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'Human-in-the-loop Gate: Uncheck any flagged medicine or tap times below to adjust Subah, Dopahar, and Raat before confirming.',
-                          style: context.textStyles.bodyMedium?.copyWith(
-                            color: tokens.textPrimary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                Text(
+                  'Uncheck any flagged medicine or tap a time to adjust Subah, Dopahar & Raat before saving.',
+                  style: context.textStyles.bodyMedium,
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 18),
                 ..._drafts.map((draft) {
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 12),
-                    child: ClinicalCard(
+                    child: HecwaSurface(
+                      radius: 22,
+                      padding: const EdgeInsets.all(16),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -189,6 +189,9 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
                             children: [
                               Checkbox(
                                 activeColor: colors.primary,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
                                 value: draft.included,
                                 onChanged: (v) => setState(
                                   () => draft.included = v ?? true,
@@ -203,51 +206,87 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
                                       style: context.textStyles.titleMedium,
                                     ),
                                     Text(
-                                      '${draft.salt} · Code: ${draft.doseCode}',
+                                      '${draft.salt} · ${draft.doseCode} · ${draft.durationDays} days',
                                       style: context.textStyles.bodyMedium,
                                     ),
                                   ],
                                 ),
                               ),
-                              StatusPillBadge(
-                                label: '${draft.durationDays}d',
-                                tone: ClinicalTone.primary,
-                                compact: true,
-                              ),
                             ],
                           ),
                           if (draft.included) ...[
-                            const SizedBox(height: 10),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                ...draft.times.asMap().entries.map((e) {
-                                  return ActionChip(
-                                    avatar: Icon(
-                                      Icons.access_time_rounded,
-                                      size: 16,
-                                      color: colors.primary,
+                            const SizedBox(height: 12),
+                            Padding(
+                              padding: const EdgeInsets.only(left: 10),
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  ...draft.times.asMap().entries.map((e) {
+                                    return BouncyTap(
+                                      onTap: () => _pickTime(draft, e.key),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 8,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: tokens.primarySoftTint,
+                                          borderRadius: BorderRadius.circular(
+                                            999,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              LucideIcons.clock,
+                                              size: 14,
+                                              color: colors.primary,
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Text(
+                                              e.value,
+                                              style: context
+                                                  .textStyles
+                                                  .labelMedium
+                                                  ?.copyWith(
+                                                    color: colors.primary,
+                                                  ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  }),
+                                  BouncyTap(
+                                    onTap: () => setState(
+                                      () => draft.withFood =
+                                          draft.withFood == 'before_food'
+                                          ? 'after_food'
+                                          : 'before_food',
                                     ),
-                                    label: Text(e.value),
-                                    onPressed: () => _pickTime(draft, e.key),
-                                  );
-                                }),
-                                ChoiceChip(
-                                  label: const Text('Before Food'),
-                                  selected: draft.withFood == 'before_food',
-                                  onSelected: (_) => setState(
-                                    () => draft.withFood = 'before_food',
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 8,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: tokens.canvas,
+                                        borderRadius: BorderRadius.circular(
+                                          999,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        draft.withFood == 'before_food'
+                                            ? 'Before Meal'
+                                            : 'After Meal',
+                                        style: context.textStyles.labelMedium,
+                                      ),
+                                    ),
                                   ),
-                                ),
-                                ChoiceChip(
-                                  label: const Text('After Food'),
-                                  selected: draft.withFood == 'after_food',
-                                  onSelected: (_) => setState(
-                                    () => draft.withFood = 'after_food',
-                                  ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ],
                         ],
@@ -256,22 +295,7 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
                   );
                 }),
                 const SizedBox(height: 10),
-                FilledButton.icon(
-                  onPressed: _saving ? null : _confirmAndSave,
-                  icon: _saving
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Icon(Icons.check_circle_outline_rounded),
-                  label: const Text('Confirm & Set Reminders'),
-                ),
-                const SizedBox(height: 14),
-                MedicalDisclaimerBanner(text: l10n.t('disclaimer')),
+                SubtleDisclaimerText(text: l10n.t('disclaimer')),
               ],
             ),
     );

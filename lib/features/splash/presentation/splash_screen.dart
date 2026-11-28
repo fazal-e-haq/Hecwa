@@ -1,12 +1,11 @@
-import 'dart:math' as math;
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/theme/hecwa_colors.dart';
 import '../../../core/widgets/hecwa_common_widgets.dart';
 
-/// Animated clinical splash screen with pulsing emerald halo and live ECG wave.
+/// Minimal, serene animated splash screen with breathing logo slot and calm typography.
 class SplashScreen extends ConsumerStatefulWidget {
   const SplashScreen({super.key, this.autoNavigate = true});
 
@@ -18,55 +17,31 @@ class SplashScreen extends ConsumerStatefulWidget {
 
 class _SplashScreenState extends ConsumerState<SplashScreen>
     with TickerProviderStateMixin {
-  late final AnimationController _introController;
-  late final AnimationController _pulseController;
-  late final Animation<double> _logoScale;
-  late final Animation<double> _logoFade;
-  late final Animation<double> _textFade;
-  late final Animation<Offset> _textSlide;
+  late final AnimationController _introCtrl;
+  late final AnimationController _breatheCtrl;
+  late final Animation<double> _fadeIn;
+  late final Animation<double> _scaleIn;
 
   @override
   void initState() {
     super.initState();
-    _introController = AnimationController(
+    _introCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1100),
+      duration: const Duration(milliseconds: 950),
     );
-    _pulseController = AnimationController(
+    _breatheCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1800),
-    )..repeat();
+      duration: const Duration(milliseconds: 2000),
+    )..repeat(reverse: true);
 
-    _logoScale = Tween<double>(begin: 0.72, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _introController,
-        curve: const Interval(0.0, 0.65, curve: Curves.easeOutBack),
-      ),
+    _fadeIn = CurvedAnimation(parent: _introCtrl, curve: Curves.easeOut);
+    _scaleIn = Tween<double>(begin: 0.86, end: 1.0).animate(
+      CurvedAnimation(parent: _introCtrl, curve: Curves.easeOutCubic),
     );
-    _logoFade = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _introController,
-        curve: const Interval(0.0, 0.45, curve: Curves.easeOut),
-      ),
-    );
-    _textFade = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _introController,
-        curve: const Interval(0.4, 0.9, curve: Curves.easeOut),
-      ),
-    );
-    _textSlide = Tween<Offset>(begin: const Offset(0, 16), end: Offset.zero)
-        .animate(
-          CurvedAnimation(
-            parent: _introController,
-            curve: const Interval(0.4, 1.0, curve: Curves.easeOutCubic),
-          ),
-        );
 
-    _introController.forward();
-
+    _introCtrl.forward();
     if (widget.autoNavigate) {
-      Future.delayed(const Duration(milliseconds: 1750), _navigateNext);
+      Future.delayed(const Duration(milliseconds: 1650), _navigateNext);
     }
   }
 
@@ -85,8 +60,8 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
 
   @override
   void dispose() {
-    _introController.dispose();
-    _pulseController.dispose();
+    _introCtrl.dispose();
+    _breatheCtrl.dispose();
     super.dispose();
   }
 
@@ -97,199 +72,70 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     final tokens = context.hecwaColors;
 
     return Scaffold(
-      backgroundColor: colors.surface,
+      backgroundColor: tokens.canvas,
       body: SafeArea(
         child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 460),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 28),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Spacer(flex: 3),
-                  AnimatedBuilder(
-                    animation: Listenable.merge([
-                      _introController,
-                      _pulseController,
-                    ]),
-                    builder: (context, child) {
-                      final wave = _pulseController.value;
-                      return SizedBox(
-                        width: 176,
-                        height: 176,
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            // Outer expanding clinical mint ring
-                            Transform.scale(
-                              scale: 0.85 + (wave * 0.45),
-                              child: Opacity(
-                                opacity: (1.0 - wave).clamp(0.0, 1.0) * 0.45,
-                                child: Container(
-                                  width: 120,
-                                  height: 120,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: colors.primary,
-                                      width: 2,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            // Inner soft mint halo
-                            Container(
-                              width: 112,
-                              height: 112,
+          child: AnimatedBuilder(
+            animation: Listenable.merge([_introCtrl, _breatheCtrl]),
+            builder: (context, _) {
+              final auraScale = 1.0 + (_breatheCtrl.value * 0.14);
+              return FadeTransition(
+                opacity: _fadeIn,
+                child: ScaleTransition(
+                  scale: _scaleIn,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          Transform.scale(
+                            scale: auraScale,
+                            child: Container(
+                              width: 144,
+                              height: 144,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
                                 color: tokens.primarySoftTint.withValues(
-                                  alpha: 0.55,
+                                  alpha: 0.65,
                                 ),
                               ),
                             ),
-                            Opacity(
-                              opacity: _logoFade.value,
-                              child: Transform.scale(
-                                scale: _logoScale.value,
-                                child: const HecwaLogoMark(
-                                  size: 82,
-                                  showGlow: true,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 24),
-                  AnimatedBuilder(
-                    animation: _introController,
-                    builder: (context, child) {
-                      return Opacity(
-                        opacity: _textFade.value,
-                        child: Transform.translate(
-                          offset: _textSlide.value,
-                          child: child,
-                        ),
-                      );
-                    },
-                    child: Column(
-                      children: [
-                        Text(
-                          l10n.t('app_name'),
-                          style: context.textStyles.displaySmall?.copyWith(
-                            color: colors.primary,
-                            fontWeight: FontWeight.w800,
                           ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          l10n.t('tagline'),
-                          textAlign: TextAlign.center,
-                          style: context.textStyles.titleMedium?.copyWith(
-                            color: tokens.textPrimary,
+                          const HecwaAssetSlot(
+                            assetPath: 'assets/illustrations/brand_logo.png',
+                            label: 'Hecwa Logo',
+                            dimensionsHint: '512×512',
+                            width: 100,
+                            height: 100,
+                            radius: 28,
+                            compact: true,
                           ),
+                        ],
+                      ),
+                      const SizedBox(height: 28),
+                      Text(
+                        l10n.t('app_name'),
+                        style: context.textStyles.displaySmall?.copyWith(
+                          color: colors.primary,
+                          fontWeight: FontWeight.w800,
                         ),
-                        const SizedBox(height: 8),
-                        StatusPillBadge(
-                          label: l10n.t('splash_subtitle'),
-                          tone: ClinicalTone.primary,
-                          icon: Icons.auto_awesome_rounded,
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        l10n.t('tagline'),
+                        style: context.textStyles.bodyLarge?.copyWith(
+                          color: tokens.textSecondary,
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                  const Spacer(flex: 2),
-                  // Subtle animated ECG pulse divider
-                  AnimatedBuilder(
-                    animation: _pulseController,
-                    builder: (context, _) {
-                      return SizedBox(
-                        width: 210,
-                        height: 32,
-                        child: CustomPaint(
-                          painter: _EcgWavePainter(
-                            progress: _pulseController.value,
-                            color: colors.primary,
-                            trackColor: tokens.cardBorder,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 20),
-                  Text(
-                    'Pashto · اردو · हिन्दी · English',
-                    style: context.textStyles.labelMedium?.copyWith(
-                      color: tokens.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 28),
-                ],
-              ),
-            ),
+                ),
+              );
+            },
           ),
         ),
       ),
     );
   }
-}
-
-class _EcgWavePainter extends CustomPainter {
-  _EcgWavePainter({
-    required this.progress,
-    required this.color,
-    required this.trackColor,
-  });
-
-  final double progress;
-  final Color color;
-  final Color trackColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final midY = size.height * 0.55;
-    final path = Path()
-      ..moveTo(0, midY)
-      ..lineTo(size.width * 0.28, midY)
-      ..lineTo(size.width * 0.36, midY - 4)
-      ..lineTo(size.width * 0.42, midY + 4)
-      ..lineTo(size.width * 0.48, midY - 14)
-      ..lineTo(size.width * 0.54, midY + 11)
-      ..lineTo(size.width * 0.60, midY - 5)
-      ..lineTo(size.width * 0.66, midY)
-      ..lineTo(size.width, midY);
-
-    final trackPaint = Paint()
-      ..color = trackColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
-      ..strokeCap = StrokeCap.round;
-    canvas.drawPath(path, trackPaint);
-
-    final metrics = path.computeMetrics().first;
-    final length = metrics.length;
-    final segmentLength = length * 0.38;
-    final start = ((progress * 1.4) - 0.2) * length;
-    final clampedStart = math.max(0.0, start);
-    final clampedEnd = math.min(length, start + segmentLength);
-
-    if (clampedEnd > clampedStart) {
-      final activePath = metrics.extractPath(clampedStart, clampedEnd);
-      final activePaint = Paint()
-        ..color = color
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.6
-        ..strokeCap = StrokeCap.round;
-      canvas.drawPath(activePath, activePaint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _EcgWavePainter oldDelegate) =>
-      oldDelegate.progress != progress;
 }

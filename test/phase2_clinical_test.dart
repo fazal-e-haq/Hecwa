@@ -7,11 +7,34 @@ import 'package:hecwa/core/database/local_db_mobile.dart';
 import 'package:hecwa/core/models/hecwa_models.dart';
 import 'package:hecwa/core/state/app_providers.dart';
 import 'package:hecwa/core/theme/app_theme.dart';
+import 'package:hecwa/features/home/presentation/home_dashboard_screen.dart';
 import 'package:hecwa/features/scan/presentation/scan_result_screen.dart';
+import 'package:hecwa/features/shell/presentation/hecwa_shell_screen.dart';
 import 'package:hecwa/features/tracker/presentation/schedule_review_screen.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+class _TestFamilyProfilesNotifier extends FamilyProfilesNotifier {
+  @override
+  Future<List<FamilyProfile>> build() async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return [
+      FamilyProfile(
+        id: 'ammi_test',
+        name: 'Ammi (Fatima)',
+        relation: 'Mother',
+        age: 62,
+        gender: 'Female',
+        preferredLanguage: 'ur',
+        allergies: const ['Penicillin'],
+        conditions: const ['Type 2 Diabetes'],
+        updatedAt: now,
+      ),
+    ];
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -262,13 +285,117 @@ void main() {
         expect(find.text('Critical Safety Audit Alert'), findsOneWidget);
         expect(find.text('Duplicate Active Salt: Metformin'), findsOneWidget);
         expect(find.textContaining('Save Rs. 300'), findsOneWidget);
-        expect(find.text('Listen'), findsOneWidget);
+        expect(find.byIcon(LucideIcons.volume2), findsOneWidget);
+        expect(find.byTooltip('Listen'), findsOneWidget);
         expect(
           find.text(
             'This information is for guidance only — always consult a qualified doctor or pharmacist.',
           ),
           findsOneWidget,
         );
+
+        // Verify progressive disclosure on medicine row (tap expands purpose & DRAP link)
+        expect(find.text('Controls blood pressure.'), findsNothing);
+        await tester.tap(find.text('Norvasc 5mg'));
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(find.text('Controls blood pressure.'), findsOneWidget);
+
+        // Verify collapsed Agent Trace expands cleanly on tap
+        await tester.ensureVisible(find.textContaining('Agent Trace'));
+        await tester.tap(find.textContaining('Agent Trace'));
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(
+          find.textContaining('Deterministic Prescription Safety Audit'),
+          findsOneWidget,
+        );
+
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Hecwa 2.0 HomeDashboardScreen & Desktop Shell render without overflow in Urdu RTL + Bara Text (360px & 1280px)',
+      (tester) async {
+        // 1. Mobile 360px + Urdu RTL + Bara Text (1.28x)
+        tester.view.physicalSize = const Size(360, 780);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() => tester.view.resetPhysicalSize());
+
+        SharedPreferences.setMockInitialValues({
+          'hecwa_lang': 'ur',
+          'hecwa_bara_text': true,
+        });
+        final prefs = await SharedPreferences.getInstance();
+        final now = DateTime.now().millisecondsSinceEpoch;
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sharedPrefsProvider.overrideWithValue(prefs),
+              connectivityOnlineProvider.overrideWith(
+                (ref) => Stream.value(true),
+              ),
+              familyProfilesProvider.overrideWith(
+                _TestFamilyProfilesNotifier.new,
+              ),
+              activeProfileMedicationsProvider.overrideWith(
+                (ref) async => [
+                  MedicationRecord(
+                    id: 'm_gluco',
+                    profileId: 'ammi_test',
+                    brand: 'Glucophage',
+                    salt: 'Metformin',
+                    strength: '500mg',
+                    form: 'Tablet',
+                    doseCode: '1+0+1',
+                    times: const ['08:00', '20:00'],
+                    withFood: 'after_food',
+                    startDate: now,
+                    updatedAt: now,
+                  ),
+                ],
+              ),
+              activeProfileDoseLogsProvider.overrideWith(
+                (ref) async => const [],
+              ),
+              totalEstimatedPkrSavingsProvider.overrideWith((ref) async => 300),
+            ],
+            child: Consumer(
+              builder: (context, ref, _) {
+                final settings = ref.watch(appSettingsProvider);
+                return MaterialApp(
+                  theme: AppTheme.light(isRtl: settings.language.isRtl),
+                  builder: (ctx, child) => Directionality(
+                    textDirection: settings.language.textDirection,
+                    child: MediaQuery(
+                      data: MediaQuery.of(ctx).copyWith(
+                        textScaler: TextScaler.linear(settings.textScaleFactor),
+                      ),
+                      child: child!,
+                    ),
+                  ),
+                  home: const HecwaShellScreen(
+                    location: '/home',
+                    child: HomeDashboardScreen(),
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(find.text('Labs'), findsOneWidget);
+        expect(find.text('Vitals'), findsOneWidget);
+        expect(find.text('Assistant'), findsOneWidget);
+        expect(find.text('1122'), findsOneWidget);
+        expect(find.text('Glucophage 500mg'), findsNWidgets(2));
+        expect(find.text('Illustration\nRequired'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // 2. Desktop Web 1280x900 sidebar rail (including 42x42 brand logo slot)
+        tester.view.physicalSize = const Size(1280, 900);
+        await tester.pump(const Duration(milliseconds: 400));
         expect(tester.takeException(), isNull);
       },
     );

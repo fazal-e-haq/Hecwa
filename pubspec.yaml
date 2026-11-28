@@ -38,8 +38,9 @@ dependencies:
   audioplayers: ^6.8.1
   url_launcher: ^6.3.1
 
-  # Typography, Connectivity & Utilities
+  # Typography, Icons, Connectivity & Utilities
   google_fonts: ^6.2.1
+  lucide_icons_flutter: ^4.0.5
   connectivity_plus: ^6.1.3
   intl: ^0.20.2
   uuid: ^4.5.1
@@ -56,3 +57,5 @@ flutter:
   assets:
     - assets/data/
     - assets/demo_samples/
+    - assets/illustrations/
+    - assets/icons/
