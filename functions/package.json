@@ -1,0 +1,24 @@
+{
+  "name": "hecwa-functions",
+  "version": "1.0.0",
+  "description": "Hecwa Cloud Functions v2 backend: Vertex AI Gemini 3.8 Flash agent, Gemini 3.8 Flash TTS, and Google Places proxy.",
+  "main": "lib/index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "tsc && node --test lib/clinicalEngine.test.js",
+    "serve": "npm run build && firebase emulators:start --only functions",
+    "deploy": "firebase deploy --only functions"
+  },
+  "dependencies": {
+    "@google/genai": "^3.6.1",
+    "firebase-admin": "^14.5.1",
+    "firebase-functions": "^7.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.8.2"
+  }
+}

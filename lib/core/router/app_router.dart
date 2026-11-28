@@ -8,8 +8,10 @@ import '../../features/onboarding/presentation/onboarding_screen.dart';
 import '../../features/profile/presentation/profile_settings_screen.dart';
 import '../../features/records/presentation/sehat_file_screen.dart';
 import '../../features/scan/presentation/scan_hub_screen.dart';
+import '../../features/scan/presentation/scan_result_screen.dart';
 import '../../features/shell/presentation/hecwa_shell_screen.dart';
 import '../../features/splash/presentation/splash_screen.dart';
+import '../../features/tracker/presentation/schedule_review_screen.dart';
 import '../../features/tracker/presentation/tracker_screen.dart';
 
 CustomTransitionPage<void> _fadePage(GoRouterState state, Widget child) {
@@ -53,6 +55,16 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             path: '/scan',
             pageBuilder: (context, state) =>
                 _fadePage(state, const ScanHubScreen()),
+          ),
+          GoRoute(
+            path: '/scan/result',
+            pageBuilder: (context, state) =>
+                _fadePage(state, const ScanResultScreen()),
+          ),
+          GoRoute(
+            path: '/schedule/review',
+            pageBuilder: (context, state) =>
+                _fadePage(state, const ScheduleReviewScreen()),
           ),
           GoRoute(
             path: '/tracker',

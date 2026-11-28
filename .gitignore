@@ -46,3 +46,9 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Firebase CLI & Cloud Functions build artifacts
+.firebase/
+functions/node_modules/
+functions/lib/
+functions/.env

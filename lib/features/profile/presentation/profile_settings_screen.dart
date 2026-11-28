@@ -1,11 +1,13 @@
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
+import '../../../core/ai/cloud_agent_service.dart';
 import '../../../core/database/local_db_repository.dart';
 import '../../../core/localization/hecwa_l10n.dart';
 import '../../../core/models/hecwa_models.dart';
+import '../../../core/services/voice_service.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/theme/hecwa_colors.dart';
 import '../../../core/widgets/hecwa_common_widgets.dart';
@@ -511,15 +513,52 @@ class ProfileSettingsScreen extends ConsumerWidget {
   }
 }
 
-class _HealthDietGuideCard extends StatelessWidget {
+class _HealthDietGuideCard extends ConsumerStatefulWidget {
   const _HealthDietGuideCard({required this.profile, required this.l10n});
 
   final FamilyProfile profile;
   final HecwaL10n l10n;
 
   @override
+  ConsumerState<_HealthDietGuideCard> createState() =>
+      _HealthDietGuideCardState();
+}
+
+class _HealthDietGuideCardState extends ConsumerState<_HealthDietGuideCard> {
+  bool _refreshing = false;
+
+  Future<void> _refreshDiet() async {
+    setState(() => _refreshing = true);
+    try {
+      final lang = ref.read(appSettingsProvider).language.code;
+      await ref
+          .read(cloudAgentServiceProvider)
+          .refreshDietGuide(profile: widget.profile, languageCode: lang);
+      await ref.read(familyProfilesProvider.notifier).refreshFromCloud();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Personalized Health Diet Guide updated & cached offline!'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not refresh diet guide: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final profile = widget.profile;
+    final l10n = widget.l10n;
     final diet = profile.dietGuide;
+    final voiceState = ref.watch(voiceServiceProvider);
     final tokens = context.hecwaColors;
     final colors = context.colors;
 
@@ -527,6 +566,23 @@ class _HealthDietGuideCard extends StatelessWidget {
       final raw = diet?[key];
       if (raw is List) return raw.map((e) => e.toString()).toList();
       return const [];
+    }
+
+    final voiceId = 'diet_${profile.id}';
+    final isSpeaking =
+        voiceState.activeId == voiceId &&
+        voiceState.status == VoiceStatus.playing;
+    final isLoadingVoice =
+        voiceState.activeId == voiceId &&
+        voiceState.status == VoiceStatus.loading;
+
+    String buildSpeakableText() {
+      return 'Daily nutrition guide for ${profile.name}. '
+          'Cooked food: ${items('cookedFood').join(', ')}. '
+          'Fruits: ${items('fruits').join(', ')}. '
+          'Vegetables: ${items('vegetables').join(', ')}. '
+          'Limit or avoid: ${items('limitAvoid').join(', ')}. '
+          '${l10n.t('diet_guide_sub')}';
     }
 
     return ClinicalCard(
@@ -552,10 +608,64 @@ class _HealthDietGuideCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(l10n.t('diet_guide_sub'), style: context.textStyles.bodyMedium),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _refreshing ? null : _refreshDiet,
+                icon: _refreshing
+                    ? SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: colors.primary,
+                        ),
+                      )
+                    : const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(_refreshing ? 'Updating...' : 'Refresh Guide'),
+              ),
+              if (diet != null)
+                FilledButton.icon(
+                  onPressed: isLoadingVoice
+                      ? null
+                      : () => ref
+                            .read(voiceServiceProvider.notifier)
+                            .toggleSpeak(
+                              id: voiceId,
+                              text: buildSpeakableText(),
+                              languageCode:
+                                  ref.read(appSettingsProvider).language.code,
+                            ),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(44, 42),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                  ),
+                  icon: isLoadingVoice
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Icon(
+                          isSpeaking
+                              ? Icons.stop_rounded
+                              : Icons.volume_up_rounded,
+                          size: 18,
+                        ),
+                  label: Text(isSpeaking ? 'Stop' : 'Listen'),
+                ),
+            ],
+          ),
           const SizedBox(height: 14),
           if (diet == null)
             Text(
-              'Diet guide will auto-generate once health conditions or scans are added.',
+              'Tap "Refresh Guide" to generate a personalized Pakistani household diet plan tailored to this profile.',
               style: context.textStyles.bodyMedium,
             )
           else ...[

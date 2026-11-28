@@ -1,1 +1,53 @@
-{"auth":{"providers":{"anonymous":true,"googleSignIn":{"oAuthBrandDisplayName":"Hecwa","supportEmail":"fazalehaq37405@gmail.com","authorizedRedirectUris":["https://hecwa-ai.firebaseapp.com/__/auth/handler","https://hecwa-ai.web.app/__/auth/handler","http://localhost:4000"]}}},"firestore":{"rules":"firestore.rules","indexes":"firestore.indexes.json"},"hosting":{"public":"build/web","ignore":["firebase.json","**/.*","**/node_modules/**"],"rewrites":[{"source":"**","destination":"/index.html"}]},"flutter":{"platforms":{"android":{"default":{"projectId":"hecwa-ai","appId":"1:5909863810:android:59b59ecd0c63211040039b","fileOutput":"android/app/google-services.json"}},"dart":{"lib/firebase_options.dart":{"projectId":"hecwa-ai","configurations":{"android":"1:5909863810:android:59b59ecd0c63211040039b","web":"1:5909863810:web:ea1250a5f16e4bd740039b"}}}}}}
+{
+  "auth": {
+    "providers": {
+      "anonymous": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Hecwa",
+        "supportEmail": "fazalehaq37405@gmail.com",
+        "authorizedRedirectUris": [
+          "https://hecwa-ai.firebaseapp.com/__/auth/handler",
+          "https://hecwa-ai.web.app/__/auth/handler",
+          "http://localhost:4000"
+        ]
+      }
+    }
+  },
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "storage": {
+    "rules": "storage.rules"
+  },
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default",
+      "ignore": [
+        "node_modules",
+        ".git",
+        "firebase-debug.log",
+        "firebase-debug.*.log",
+        "*.local"
+      ],
+      "predeploy": [
+        "npm --prefix \"$RESOURCE_DIR\" run build"
+      ]
+    }
+  ],
+  "hosting": {
+    "public": "build/web",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "rewrites": [
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ]
+  }
+}
