@@ -183,15 +183,12 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
 
   Future<void> _pickPdf() async {
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final file = await FilePicker.pickFile(
         type: FileType.custom,
         allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png'],
-        withData: true,
       );
-      if (result == null || result.files.isEmpty) return;
-      final file = result.files.first;
-      final bytes = file.bytes;
-      if (bytes == null) return;
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
       final isPdf = (file.extension ?? '').toLowerCase() == 'pdf';
       await _runScanPipeline(
         rawBytes: bytes,
