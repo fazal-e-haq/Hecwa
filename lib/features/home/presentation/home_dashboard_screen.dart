@@ -8,21 +8,50 @@ import '../../../core/services/places_service.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/theme/hecwa_colors.dart';
 import '../../../core/widgets/hecwa_common_widgets.dart';
+import 'hecwa_pendulum_hero.dart';
 
-/// Screen 2 — Airy Dribbble-grade Home Dashboard.
-/// Zero nested cards, zero chip walls, 4-column pastel circle quick actions,
-/// single emerald hero card with illustration slot, and typography-first doses.
-class HomeDashboardScreen extends ConsumerWidget {
+/// Screen 2 — Viral Interactive Swinging-Logo Pendulum Hero + Calm Clinical Care Sheet.
+/// Adapts seamlessly across Desktop Web (full-bleed hero + floating dark top nav pill)
+/// and Mobile App (two-tier hero header + Soft Mist Daily Care sheet below).
+class HomeDashboardScreen extends ConsumerStatefulWidget {
   const HomeDashboardScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HomeDashboardScreen> createState() =>
+      _HomeDashboardScreenState();
+}
+
+class _HomeDashboardScreenState extends ConsumerState<HomeDashboardScreen> {
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey _careSectionKey = GlobalKey();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _scrollToCareSection() {
+    final target = _careSectionKey.currentContext;
+    if (target != null) {
+      Scrollable.ensureVisible(
+        target,
+        duration: const Duration(milliseconds: 520),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final l10n = ref.watch(l10nProvider);
     final isOnline = ref.watch(connectivityOnlineProvider).valueOrNull ?? true;
     final profiles = ref.watch(familyProfilesProvider).valueOrNull ?? const [];
     final activeProfile = ref.watch(activeProfileProvider);
-    final meds = ref.watch(activeProfileMedicationsProvider).valueOrNull ?? const [];
-    final logs = ref.watch(activeProfileDoseLogsProvider).valueOrNull ?? const [];
+    final meds =
+        ref.watch(activeProfileMedicationsProvider).valueOrNull ?? const [];
+    final logs =
+        ref.watch(activeProfileDoseLogsProvider).valueOrNull ?? const [];
     final unsyncedCount = ref.watch(unsyncedCountProvider).valueOrNull ?? 0;
     final savingsPkr =
         ref.watch(totalEstimatedPkrSavingsProvider).valueOrNull ?? 0;
@@ -31,350 +60,370 @@ class HomeDashboardScreen extends ConsumerWidget {
     final tokens = context.hecwaColors;
     final activeFirstName =
         activeProfile?.name.split(' ').first ?? 'Family';
+    final isDesktop = MediaQuery.sizeOf(context).width >= 860;
 
-    return Scaffold(
-      backgroundColor: tokens.canvas,
-      body: SafeArea(
-        bottom: false,
-        child: RefreshIndicator(
-          color: colors.primary,
-          onRefresh: () async {
-            await ref.read(familyProfilesProvider.notifier).refreshFromCloud();
-            ref.invalidate(activeProfileMedicationsProvider);
-            ref.invalidate(activeProfileDoseLogsProvider);
-            ref.invalidate(totalEstimatedPkrSavingsProvider);
-          },
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(22, 18, 22, 120),
+    final scanCard = FadeSlideIn(
+      delay: const Duration(milliseconds: 90),
+      child: BouncyTap(
+        scale: 0.985,
+        onTap: () => context.go('/scan'),
+        child: Container(
+          padding: const EdgeInsets.all(22),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [colors.primary, tokens.primaryGradientEnd],
+            ),
+            borderRadius: BorderRadius.circular(28),
+            boxShadow: [
+              BoxShadow(
+                color: colors.primary.withValues(alpha: 0.22),
+                blurRadius: 26,
+                offset: const Offset(0, 12),
+              ),
+            ],
+          ),
+          child: Row(
             children: [
-              // 1. Serene Greeting Header + Responsive Brand Mark + Family Switcher
-              FadeSlideIn(
-                child: Row(
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (MediaQuery.sizeOf(context).width < 840) ...[
-                      const HecwaBrandLogo(preset: HecwaLogoSize.header),
-                      const SizedBox(width: 12),
-                    ],
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                    Text(
+                      l10n.t('scan_parchi'),
+                      style: context.textStyles.headlineSmall?.copyWith(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      savingsPkr > 0
+                          ? 'Rs. $savingsPkr potential PKR savings found across active meds'
+                          : 'Understand handwritten Rx & lab slips in your language',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.textStyles.bodyMedium?.copyWith(
+                        color: Colors.white.withValues(alpha: 0.88),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          InlineStatusDot(
-                            label: !isOnline
-                                ? (unsyncedCount > 0
-                                      ? '${l10n.t('offline_gemma')} · $unsyncedCount queued'
-                                      : l10n.t('offline_gemma'))
-                                : l10n.t('cloud_gemini'),
-                            color: isOnline
-                                ? colors.primary
-                                : tokens.offlineBadgeForeground,
-                          ),
-                          const SizedBox(height: 4),
                           Text(
-                            activeProfile != null
-                                ? '$activeFirstName\'s Care'
-                                : l10n.t('app_name'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: context.textStyles.headlineMedium,
+                            'Scan Now',
+                            style: context.textStyles.labelLarge?.copyWith(
+                              color: colors.primary,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Icon(
+                            LucideIcons.arrowRight,
+                            size: 16,
+                            color: colors.primary,
                           ),
                         ],
                       ),
                     ),
-                    // Circular Family Switcher Trigger
-                    BouncyTap(
-                      onTap: () => _openFamilySwitcherSheet(
-                        context,
-                        ref,
-                        profiles,
-                        activeProfile,
-                      ),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: tokens.surfaceElevated,
-                          borderRadius: BorderRadius.circular(999),
-                          boxShadow: [
-                            BoxShadow(
-                              color: tokens.shadowAmbient,
-                              blurRadius: 16,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            CircleAvatar(
-                              radius: 16,
-                              backgroundColor: tokens.primarySoftTint,
-                              foregroundColor: colors.primary,
-                              child: Text(
-                                activeFirstName.isNotEmpty
-                                    ? activeFirstName[0].toUpperCase()
-                                    : 'H',
-                                style: context.textStyles.labelLarge?.copyWith(
-                                  color: colors.primary,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 88),
-                              child: Text(
-                                activeProfile?.relation ?? 'Switch',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: context.textStyles.labelMedium?.copyWith(
-                                  color: tokens.textPrimary,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 4),
-                            Icon(
-                              LucideIcons.chevronDown,
-                              size: 16,
-                              color: tokens.textSecondary,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
                   ],
                 ),
               ),
+              const SizedBox(width: 14),
+              const HecwaAssetSlot(
+                assetPath: 'assets/illustrations/home_hero_scan.png',
+                label: 'Scan Art',
+                dimensionsHint: '240×240',
+                width: 92,
+                height: 92,
+                radius: 22,
+                darkOnEmerald: true,
+                compact: true,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
 
-              const SizedBox(height: 24),
-
-              // 2. Single Signature Emerald Hero Card (Smooth Gradient + Clean Illustration Slot)
-              FadeSlideIn(
-                delay: const Duration(milliseconds: 60),
-                child: BouncyTap(
-                  scale: 0.985,
-                  onTap: () => context.go('/scan'),
-                  child: Container(
-                    padding: const EdgeInsets.all(22),
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [colors.primary, tokens.primaryGradientEnd],
-                      ),
-                      borderRadius: BorderRadius.circular(28),
-                      boxShadow: [
-                        BoxShadow(
-                          color: colors.primary.withValues(alpha: 0.24),
-                          blurRadius: 28,
-                          offset: const Offset(0, 12),
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                l10n.t('scan_parchi'),
-                                style: context.textStyles.headlineSmall
-                                    ?.copyWith(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                savingsPkr > 0
-                                    ? 'Rs. $savingsPkr potential PKR savings found across active meds'
-                                    : 'Understand handwritten Rx & lab slips in your language',
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: context.textStyles.bodyMedium?.copyWith(
-                                  color: Colors.white.withValues(alpha: 0.88),
-                                ),
-                              ),
-                              const SizedBox(height: 16),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 18,
-                                  vertical: 10,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      'Scan Now',
-                                      style: context.textStyles.labelLarge
-                                          ?.copyWith(color: colors.primary),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Icon(
-                                      LucideIcons.arrowRight,
-                                      size: 16,
-                                      color: colors.primary,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 14),
-                        const HecwaAssetSlot(
-                          assetPath: 'assets/illustrations/home_hero_scan.png',
-                          label: 'Scan Art',
-                          dimensionsHint: '240×240',
-                          width: 92,
-                          height: 92,
-                          radius: 22,
-                          darkOnEmerald: true,
-                          compact: true,
-                        ),
-                      ],
-                    ),
-                  ),
+    final dosesSection = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        FadeSlideIn(
+          delay: const Duration(milliseconds: 140),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  l10n.t('todays_doses'),
+                  style: context.textStyles.titleLarge,
                 ),
               ),
-
-              const SizedBox(height: 26),
-
-              // 3. Minimal 4-Column Pastel Circle Quick Actions (Pure MediCare Dribbble Rhythm)
-              FadeSlideIn(
-                delay: const Duration(milliseconds: 110),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    _QuickCircleAction(
-                      icon: LucideIcons.flaskConical,
-                      label: 'Labs',
-                      fg: tokens.safeForeground,
-                      bg: tokens.safeBackground,
-                      onTap: () => context.go('/scan'),
-                    ),
-                    _QuickCircleAction(
-                      icon: LucideIcons.activity,
-                      label: 'Vitals',
-                      fg: colors.primary,
-                      bg: tokens.primarySoftTint,
-                      onTap: () => context.go('/records'),
-                    ),
-                    _QuickCircleAction(
-                      icon: LucideIcons.sparkles,
-                      label: 'Assistant',
-                      fg: tokens.offlineBadgeForeground,
-                      bg: tokens.offlineBadgeBackground,
-                      onTap: () => context.go('/assistant'),
-                    ),
-                    _QuickCircleAction(
-                      icon: LucideIcons.phoneCall,
-                      label: '1122',
-                      fg: tokens.dangerForeground,
-                      bg: tokens.dangerBackground,
-                      onTap: () => _openEmergencySheet(context),
-                    ),
-                  ],
-                ),
+              TextButton(
+                onPressed: () => context.go('/tracker'),
+                child: const Text('See all'),
               ),
-
-              // Subtle Allergy Alert Whisper (only if profile has recorded allergy — no heavy box)
-              if (activeProfile != null &&
-                  activeProfile.allergies.isNotEmpty) ...[
-                const SizedBox(height: 20),
-                FadeSlideIn(
-                  delay: const Duration(milliseconds: 140),
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: SemanticTag(
-                      label:
-                          'Allergy Guard Active: ${activeProfile.allergies.join(', ')}',
-                      tone: ClinicalTone.danger,
-                      icon: LucideIcons.shieldAlert,
-                    ),
-                  ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (profiles.isEmpty)
+          HecwaSurface(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Set up your family care vault',
+                  style: context.textStyles.titleMedium,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Add Ammi, Abbu, or yourself — or load our realistic Pakistani demo family in one tap.',
+                  style: context.textStyles.bodyMedium,
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: () => ref
+                      .read(familyProfilesProvider.notifier)
+                      .seedDemoHousehold(),
+                  child: const Text('Load Ammi Demo Household'),
                 ),
               ],
+            ),
+          )
+        else
+          _CleanDoseList(
+            profile: activeProfile,
+            medications: meds,
+            logs: logs,
+            onToggleDose: (med, slotTime, currentStatus) async {
+              if (activeProfile == null) return;
+              final nextStatus =
+                  currentStatus == 'taken' ? 'pending' : 'taken';
+              await ref
+                  .read(syncServiceProvider)
+                  .logDoseAction(
+                    medication: med,
+                    date: DateTime.now(),
+                    slotTime: slotTime,
+                    nextStatus: nextStatus,
+                    previousStatus: currentStatus,
+                  );
+              ref.invalidate(activeProfileDoseLogsProvider);
+              ref.invalidate(activeProfileMedicationsProvider);
+              ref.invalidate(unsyncedCountProvider);
+            },
+          ),
+      ],
+    );
 
-              const SizedBox(height: 26),
+    return Scaffold(
+      backgroundColor: tokens.canvas,
+      body: RefreshIndicator(
+        color: colors.primary,
+        onRefresh: () async {
+          await ref.read(familyProfilesProvider.notifier).refreshFromCloud();
+          ref.invalidate(activeProfileMedicationsProvider);
+          ref.invalidate(activeProfileDoseLogsProvider);
+          ref.invalidate(totalEstimatedPkrSavingsProvider);
+        },
+        child: SingleChildScrollView(
+          controller: _scrollController,
+          physics: const AlwaysScrollableScrollPhysics(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // 1. Full-Bleed Viral Swinging-Logo Pendulum Hero Stage
+              HecwaPendulumHero(
+                l10n: l10n,
+                isOnline: isOnline,
+                unsyncedCount: unsyncedCount,
+                activeFirstName: activeFirstName,
+                activeRelation: activeProfile?.relation ?? 'Switch',
+                savingsPkr: savingsPkr,
+                onNavigate: (route) => context.go(route),
+                onSwitchProfile: () => _openFamilySwitcherSheet(
+                  context,
+                  ref,
+                  profiles,
+                  activeProfile,
+                ),
+                onEmergency1122: () => _openEmergencySheet(context),
+                onScrollToCare: _scrollToCareSection,
+              ),
 
-              // 4. Today's Schedule (Typography-First Clean Floating Rows)
-              FadeSlideIn(
-                delay: const Duration(milliseconds: 160),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        l10n.t('todays_doses'),
-                        style: context.textStyles.titleLarge,
+              // 2. Rising Calm Clinical Soft-Mist Daily Care Sheet
+              Transform.translate(
+                offset: const Offset(0, -22),
+                child: Container(
+                  key: _careSectionKey,
+                  decoration: BoxDecoration(
+                    color: tokens.canvas,
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(32),
+                    ),
+                  ),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1080),
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          isDesktop ? 36 : 22,
+                          14,
+                          isDesktop ? 36 : 22,
+                          isDesktop ? 56 : 120,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            // Subtle editorial sheet handle
+                            Center(
+                              child: Container(
+                                width: 38,
+                                height: 4,
+                                margin: const EdgeInsets.only(bottom: 18),
+                                decoration: BoxDecoration(
+                                  color: tokens.dividerSubtle,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              ),
+                            ),
+
+                            // Care Status Heading + Subtle Allergy Guard Whisper
+                            FadeSlideIn(
+                              child: Wrap(
+                                spacing: 12,
+                                runSpacing: 10,
+                                alignment: WrapAlignment.spaceBetween,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      InlineStatusDot(
+                                        label: !isOnline
+                                            ? (unsyncedCount > 0
+                                                  ? '${l10n.t('offline_gemma')} · $unsyncedCount queued'
+                                                  : l10n.t('offline_gemma'))
+                                            : l10n.t('cloud_gemini'),
+                                        color: isOnline
+                                            ? colors.primary
+                                            : tokens.offlineBadgeForeground,
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        activeProfile != null
+                                            ? '$activeFirstName\'s Care'
+                                            : l10n.t('app_name'),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style:
+                                            context.textStyles.headlineMedium,
+                                      ),
+                                    ],
+                                  ),
+                                  if (activeProfile != null &&
+                                      activeProfile.allergies.isNotEmpty)
+                                    SemanticTag(
+                                      label:
+                                          'Allergy: ${activeProfile.allergies.first}',
+                                      tone: ClinicalTone.danger,
+                                      icon: LucideIcons.shieldAlert,
+                                    ),
+                                ],
+                              ),
+                            ),
+
+                            const SizedBox(height: 22),
+
+                            // 3. Minimal 4-Column Pastel Circle Quick Actions
+                            FadeSlideIn(
+                              delay: const Duration(milliseconds: 70),
+                              child: Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  _QuickCircleAction(
+                                    icon: LucideIcons.flaskConical,
+                                    label: 'Labs',
+                                    fg: tokens.safeForeground,
+                                    bg: tokens.safeBackground,
+                                    onTap: () => context.go('/scan'),
+                                  ),
+                                  _QuickCircleAction(
+                                    icon: LucideIcons.activity,
+                                    label: 'Vitals',
+                                    fg: colors.primary,
+                                    bg: tokens.primarySoftTint,
+                                    onTap: () => context.go('/records'),
+                                  ),
+                                  _QuickCircleAction(
+                                    icon: LucideIcons.sparkles,
+                                    label: 'Assistant',
+                                    fg: tokens.offlineBadgeForeground,
+                                    bg: tokens.offlineBadgeBackground,
+                                    onTap: () => context.go('/assistant'),
+                                  ),
+                                  _QuickCircleAction(
+                                    icon: LucideIcons.phoneCall,
+                                    label: '1122',
+                                    fg: tokens.dangerForeground,
+                                    bg: tokens.dangerBackground,
+                                    onTap: () => _openEmergencySheet(context),
+                                  ),
+                                ],
+                              ),
+                            ),
+
+                            const SizedBox(height: 26),
+
+                            // 4. Desktop 2-Column Editorial Grid vs Mobile Stack
+                            if (isDesktop)
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(flex: 6, child: dosesSection),
+                                  const SizedBox(width: 24),
+                                  Expanded(
+                                    flex: 5,
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        const SizedBox(height: 44),
+                                        scanCard,
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              )
+                            else ...[
+                              scanCard,
+                              const SizedBox(height: 26),
+                              dosesSection,
+                            ],
+
+                            const SizedBox(height: 24),
+                            SubtleDisclaimerText(text: l10n.t('disclaimer')),
+                          ],
+                        ),
                       ),
                     ),
-                    TextButton(
-                      onPressed: () => context.go('/tracker'),
-                      child: const Text('See all'),
-                    ),
-                  ],
+                  ),
                 ),
               ),
-              const SizedBox(height: 10),
-
-              if (profiles.isEmpty)
-                HecwaSurface(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Set up your family care vault',
-                        style: context.textStyles.titleMedium,
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Add Ammi, Abbu, or yourself — or load our realistic Pakistani demo family in one tap.',
-                        style: context.textStyles.bodyMedium,
-                      ),
-                      const SizedBox(height: 16),
-                      FilledButton(
-                        onPressed: () => ref
-                            .read(familyProfilesProvider.notifier)
-                            .seedDemoHousehold(),
-                        child: const Text('Load Ammi Demo Household'),
-                      ),
-                    ],
-                  ),
-                )
-              else
-                _CleanDoseList(
-                  profile: activeProfile,
-                  medications: meds,
-                  logs: logs,
-                  onToggleDose: (med, slotTime, currentStatus) async {
-                    if (activeProfile == null) return;
-                    final nextStatus =
-                        currentStatus == 'taken' ? 'pending' : 'taken';
-                    await ref
-                        .read(syncServiceProvider)
-                        .logDoseAction(
-                          medication: med,
-                          date: DateTime.now(),
-                          slotTime: slotTime,
-                          nextStatus: nextStatus,
-                          previousStatus: currentStatus,
-                        );
-                    ref.invalidate(activeProfileDoseLogsProvider);
-                    ref.invalidate(activeProfileMedicationsProvider);
-                    ref.invalidate(unsyncedCountProvider);
-                  },
-                ),
-
-              const SizedBox(height: 22),
-              SubtleDisclaimerText(text: l10n.t('disclaimer')),
             ],
           ),
         ),

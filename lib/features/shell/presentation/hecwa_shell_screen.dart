@@ -55,6 +55,12 @@ class HecwaShellScreen extends ConsumerWidget {
         final isDesktop = constraints.maxWidth >= 860;
 
         if (isDesktop) {
+          // On Desktop Web Home, the full-bleed Pendulum Hero provides its own
+          // floating dark stadium-pill top navigation bar across all 6 routes.
+          if (location == '/home') {
+            return Scaffold(backgroundColor: tokens.canvas, body: child);
+          }
+
           final extended = constraints.maxWidth >= 1120;
           final activeIdx = _desktopIndex();
 

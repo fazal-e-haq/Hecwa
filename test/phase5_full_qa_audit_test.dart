@@ -12,6 +12,7 @@ import 'package:hecwa/core/theme/app_theme.dart';
 import 'package:hecwa/core/widgets/hecwa_common_widgets.dart';
 import 'package:hecwa/features/assistant/presentation/assistant_screen.dart';
 import 'package:hecwa/features/auth/presentation/auth_screen.dart';
+import 'package:hecwa/features/home/presentation/hecwa_pendulum_hero.dart';
 import 'package:hecwa/features/home/presentation/home_dashboard_screen.dart';
 import 'package:hecwa/features/onboarding/presentation/onboarding_screen.dart';
 import 'package:hecwa/features/profile/presentation/profile_settings_screen.dart';
@@ -333,6 +334,78 @@ void main() {
         // Confirm responsive scaling: compact phone < tablet/desktop
         expect(splashLogoSizes[0], lessThan(splashLogoSizes[2]));
         expect(splashLogoSizes[1], lessThan(splashLogoSizes[3]));
+      },
+    );
+
+    testWidgets(
+      'HecwaPendulumHero swings, cycles headlines on tap/throw, and stays overflow-free across 360px, 860px & 1440px',
+      (tester) async {
+        final l10n = HecwaL10n(HecwaLanguage.english);
+        var navigatedTo = '';
+
+        for (final vp in const <Size>[
+          Size(360, 780),
+          Size(860, 720),
+          Size(1440, 900),
+        ]) {
+          tester.view.physicalSize = vp;
+          tester.view.devicePixelRatio = 1.0;
+
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: AppTheme.light(),
+              home: Scaffold(
+                body: HecwaPendulumHero(
+                  key: ValueKey(vp),
+                  l10n: l10n,
+                  isOnline: true,
+                  unsyncedCount: 0,
+                  activeFirstName: 'Ammi',
+                  activeRelation: 'Mother',
+                  savingsPkr: 322,
+                  onNavigate: (r) => navigatedTo = r,
+                  onSwitchProfile: () {},
+                  onEmergency1122: () {},
+                  onScrollToCare: () {},
+                ),
+              ),
+            ),
+          );
+
+          await tester.pump(const Duration(milliseconds: 250));
+          expect(find.text('HECWA GOT YOU.'), findsOneWidget);
+          expect(find.text('UNREADABLE PARCHI?'), findsOneWidget);
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: 'Pendulum hero overflow at $vp',
+          );
+
+          // Tap backdrop to kick the pendulum and cycle to next clinical headline
+          await tester.tapAt(Offset(vp.width * 0.25, vp.height * 0.45));
+          await tester.pump(const Duration(milliseconds: 200));
+          expect(find.text('CAUGHT IN SECONDS.'), findsOneWidget);
+          expect(find.text('DUPLICATE SALTS?'), findsOneWidget);
+
+          // Drag and fling the hanging logo pendant
+          final pendant = find.bySemanticsLabel(
+            'Interactive swinging Hecwa logo',
+          );
+          expect(pendant, findsOneWidget);
+          await tester.fling(pendant, const Offset(120, -20), 900);
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(tester.takeException(), isNull);
+        }
+
+        // Verify desktop nav pill navigates cleanly
+        await tester.tap(find.text('Scan').first);
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(navigatedTo, '/scan');
+
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
       },
     );
   });
