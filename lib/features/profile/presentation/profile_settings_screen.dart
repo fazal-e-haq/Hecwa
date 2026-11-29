@@ -1,3 +1,4 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -5,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 import '../../../core/ai/cloud_agent_service.dart';
+import '../../../core/ai/local_gemma.dart';
 import '../../../core/database/local_db_repository.dart';
 import '../../../core/localization/hecwa_l10n.dart';
 import '../../../core/models/hecwa_models.dart';
@@ -22,6 +24,7 @@ class ProfileSettingsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = ref.watch(l10nProvider);
     final settings = ref.watch(appSettingsProvider);
+    final gemmaState = ref.watch(localGemmaProvider);
     final profiles = ref.watch(familyProfilesProvider).valueOrNull ?? const [];
     final activeProfile = ref.watch(activeProfileProvider);
     final colors = context.colors;
@@ -254,10 +257,25 @@ class ProfileSettingsScreen extends ConsumerWidget {
                   ),
                   subtitle: Text(
                     kIsWeb
-                        ? 'Available on Android (on-demand ~290 MB download)'
-                        : 'Gemma 3 270M Q8 · On-demand download (Phase 4)',
+                        ? 'Available on Android APK (on-demand ~304 MB download)'
+                        : switch (gemmaState.status) {
+                            LocalGemmaStatus.ready =>
+                              'Ready on device · ${gemmaState.installedFileName ?? gemmaState.selectedOption.displayName}',
+                            LocalGemmaStatus.downloading =>
+                              'Downloading ${gemmaState.selectedOption.displayName} (${gemmaState.progressPercent}%)...',
+                            LocalGemmaStatus.error =>
+                              'Tap to retry download or import .litertlm',
+                            _ =>
+                              'Not downloaded · Tap to install ${gemmaState.selectedOption.displayName} (${gemmaState.selectedOption.sizeLabel})',
+                          },
                     style: context.textStyles.bodyMedium,
                   ),
+                  trailing: Icon(
+                    LucideIcons.chevronRight,
+                    size: 18,
+                    color: tokens.textMuted,
+                  ),
+                  onTap: () => _openOfflineGemmaSheet(context, ref),
                 ),
                 const Divider(indent: 56, endIndent: 18),
                 ListTile(
@@ -290,6 +308,214 @@ class ProfileSettingsScreen extends ConsumerWidget {
           const SizedBox(height: 18),
           SubtleDisclaimerText(text: l10n.t('disclaimer')),
         ],
+      ),
+    );
+  }
+
+  Future<void> _openOfflineGemmaSheet(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final tokenCtrl = TextEditingController(
+      text: ref.read(localGemmaProvider.notifier).savedHfToken,
+    );
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => Consumer(
+        builder: (ctx, sheetRef, _) {
+          final gemma = sheetRef.watch(localGemmaProvider);
+          final colors = ctx.colors;
+          final tokens = ctx.hecwaColors;
+
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              24,
+              14,
+              24,
+              MediaQuery.of(ctx).viewInsets.bottom + 28,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SheetHandle(),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Offline Edge AI (Gemma 3)',
+                          style: ctx.textStyles.headlineSmall,
+                        ),
+                      ),
+                      SemanticTag(
+                        label: gemma.isReady
+                            ? 'Ready'
+                            : kIsWeb
+                            ? 'Android Only'
+                            : 'On-Demand',
+                        tone: gemma.isReady
+                            ? ClinicalTone.safe
+                            : ClinicalTone.offline,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    kIsWeb
+                        ? 'Weights are never bundled in the APK. Install Hecwa on Android to download Gemma 3 on demand for zero-signal Airplane Mode assistance.'
+                        : 'Downloaded on demand to device storage (never bundled in APK). Answers dose schedules & health questions offline using local SQLite.',
+                    style: ctx.textStyles.bodyMedium,
+                  ),
+                  const SizedBox(height: 16),
+
+                  // Model Selector
+                  ...GemmaModelOption.all.map((opt) {
+                    final selected = gemma.selectedModelId == opt.id;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: ListTile(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        tileColor: selected
+                            ? tokens.offlineBadgeBackground
+                            : tokens.canvas,
+                        title: Text(
+                          '${opt.displayName} · ${opt.sizeLabel}',
+                          style: ctx.textStyles.titleMedium?.copyWith(
+                            color: selected
+                                ? tokens.offlineBadgeForeground
+                                : tokens.textPrimary,
+                          ),
+                        ),
+                        subtitle: Text(
+                          opt.description,
+                          style: ctx.textStyles.bodyMedium,
+                        ),
+                        trailing: selected
+                            ? Icon(
+                                LucideIcons.check,
+                                color: tokens.offlineBadgeForeground,
+                              )
+                            : null,
+                        onTap: gemma.isDownloading
+                            ? null
+                            : () => sheetRef
+                                  .read(localGemmaProvider.notifier)
+                                  .selectModel(opt.id),
+                      ),
+                    );
+                  }),
+
+                  if (!kIsWeb) ...[
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: tokenCtrl,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Hugging Face Read Token (optional hf_...)',
+                        hintText: 'Required for gated Gemma 3 downloads',
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    if (gemma.isDownloading) ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Downloading ${gemma.selectedOption.displayName}...',
+                              style: ctx.textStyles.labelLarge,
+                            ),
+                          ),
+                          Text(
+                            '${gemma.progressPercent}%',
+                            style: ctx.textStyles.labelLarge?.copyWith(
+                              color: colors.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      LinearProgressIndicator(
+                        value: (gemma.progressPercent / 100).clamp(0.0, 1.0),
+                        color: tokens.offlineBadgeForeground,
+                        backgroundColor: tokens.offlineBadgeBackground,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton(
+                        onPressed: () => sheetRef
+                            .read(localGemmaProvider.notifier)
+                            .cancelDownload(),
+                        child: const Text('Cancel Download'),
+                      ),
+                    ] else ...[
+                      FilledButton.icon(
+                        onPressed: () => sheetRef
+                            .read(localGemmaProvider.notifier)
+                            .downloadSelectedModel(
+                              tokenOverride: tokenCtrl.text,
+                            ),
+                        icon: const Icon(LucideIcons.download, size: 18),
+                        label: Text(
+                          gemma.isReady
+                              ? 'Re-download ${gemma.selectedOption.displayName}'
+                              : 'Download ${gemma.selectedOption.displayName}',
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final picked = await FilePicker.pickFile(
+                            type: FileType.any,
+                          );
+                          if (picked?.path != null) {
+                            await sheetRef
+                                .read(localGemmaProvider.notifier)
+                                .importLocalLitertlmFile(picked!.path!);
+                          }
+                        },
+                        icon: const Icon(LucideIcons.folderOpen, size: 17),
+                        label: const Text('Import Local .litertlm File'),
+                      ),
+                      if (gemma.isReady) ...[
+                        const SizedBox(height: 8),
+                        TextButton.icon(
+                          onPressed: () => sheetRef
+                              .read(localGemmaProvider.notifier)
+                              .deleteInstalledModel(),
+                          icon: Icon(
+                            LucideIcons.trash2,
+                            size: 16,
+                            color: tokens.dangerForeground,
+                          ),
+                          label: Text(
+                            'Delete Model (${gemma.installedFileName ?? 'cached'})',
+                            style: TextStyle(color: tokens.dangerForeground),
+                          ),
+                        ),
+                      ],
+                    ],
+
+                    if (gemma.errorMessage != null) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        gemma.errorMessage!,
+                        style: ctx.textStyles.bodyMedium?.copyWith(
+                          color: tokens.dangerForeground,
+                        ),
+                      ),
+                    ],
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
