@@ -6,12 +6,14 @@ import 'package:uuid/uuid.dart';
 import '../../../core/ai/cloud_agent_service.dart';
 import '../../../core/ai/scan_analysis_models.dart';
 import '../../../core/models/hecwa_models.dart';
+import '../../../core/services/notification_service.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/theme/hecwa_colors.dart';
 import '../../../core/widgets/hecwa_common_widgets.dart';
 
-/// Screen 5 — Clean Human-in-the-Loop Schedule Review & Confirm Screen.
-/// Nothing persists until the user reviews, optionally edits, and taps Confirm.
+/// Screen 5 — Clean Human-in-the-Loop Schedule Review & Confirm Screen (Tool 5 Gate).
+/// Nothing writes to SQLite, Firestore, or Android AlarmManager until the user
+/// reviews, customizes times/food/duration/stock, and taps "Confirm & Set Reminders".
 class ScheduleReviewScreen extends ConsumerStatefulWidget {
   const ScheduleReviewScreen({super.key, this.overrideDrafts});
 
@@ -31,7 +33,8 @@ class _EditableDraft {
       doseCode = src.doseCode,
       times = List<String>.from(src.times),
       withFood = src.withFood,
-      durationDays = src.durationDays,
+      durationDays = src.durationDays.clamp(1, 180),
+      stock = (src.durationDays * src.times.length).clamp(1, 360),
       estimatedPkrSavings = src.estimatedPkrSavings,
       included = true;
 
@@ -43,6 +46,7 @@ class _EditableDraft {
   final List<String> times;
   String withFood;
   int durationDays;
+  int stock;
   final int estimatedPkrSavings;
   bool included;
 }
@@ -89,6 +93,9 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
 
     setState(() => _saving = true);
     try {
+      // Request Android 13+ notification & exact alarm permissions right when user confirms.
+      await ref.read(notificationServiceProvider).requestPermissionsIfNeeded();
+
       final now = DateTime.now().millisecondsSinceEpoch;
       final sync = ref.read(syncServiceProvider);
 
@@ -105,22 +112,31 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
           withFood: item.withFood,
           startDate: now,
           endDate: now + Duration(days: item.durationDays).inMilliseconds,
-          stock: item.durationDays * item.times.length,
+          stock: item.stock,
           active: true,
           estimatedPkrSavings: item.estimatedPkrSavings,
           updatedAt: now,
         );
-        await sync.saveMedication(med);
+        await sync.saveMedication(
+          med,
+          profileName: profile.name,
+          scheduleReminders: true,
+        );
       }
 
       ref.invalidate(activeProfileMedicationsProvider);
       ref.invalidate(totalEstimatedPkrSavingsProvider);
+      ref.invalidate(unsyncedCountProvider);
 
       if (mounted) {
+        final isAndroid =
+            ref.read(notificationServiceProvider).isSupportedPlatform;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Confirmed ${selected.length} schedules & synced to tracker.',
+              isAndroid
+                  ? 'Confirmed ${selected.length} schedules & armed exact Android dose alarms.'
+                  : 'Confirmed ${selected.length} schedules — synced in real time to your devices.',
             ),
           ),
         );
@@ -172,7 +188,7 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
               padding: const EdgeInsets.fromLTRB(22, 8, 22, 32),
               children: [
                 Text(
-                  'Uncheck any flagged medicine or tap a time to adjust Subah, Dopahar & Raat before saving.',
+                  'Uncheck any flagged medicine or tap times, duration, and stock below. Nothing saves until you tap Confirm.',
                   style: context.textStyles.bodyMedium,
                 ),
                 const SizedBox(height: 18),
@@ -203,10 +219,14 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
                                   children: [
                                     Text(
                                       '${draft.brand} ${draft.strength}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: context.textStyles.titleMedium,
                                     ),
                                     Text(
-                                      '${draft.salt} · ${draft.doseCode} · ${draft.durationDays} days',
+                                      '${draft.salt} · ${draft.doseCode} · ${draft.form}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: context.textStyles.bodyMedium,
                                     ),
                                   ],
@@ -223,6 +243,8 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
                                 runSpacing: 8,
                                 children: [
                                   ...draft.times.asMap().entries.map((e) {
+                                    final period = NotificationScheduleCalculator
+                                        .periodLabelForTime(e.value);
                                     return BouncyTap(
                                       onTap: () => _pickTime(draft, e.key),
                                       child: Container(
@@ -246,7 +268,7 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
                                             ),
                                             const SizedBox(width: 6),
                                             Text(
-                                              e.value,
+                                              '${e.value} · $period',
                                               style: context
                                                   .textStyles
                                                   .labelMedium
@@ -288,6 +310,40 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
                                 ],
                               ),
                             ),
+                            const SizedBox(height: 14),
+                            Padding(
+                              padding: const EdgeInsets.only(left: 10),
+                              child: Wrap(
+                                spacing: 14,
+                                runSpacing: 8,
+                                children: [
+                                  _InlineStepper(
+                                    label: 'Days',
+                                    value: draft.durationDays,
+                                    onDecrement: () => setState(() {
+                                      if (draft.durationDays > 1) {
+                                        draft.durationDays--;
+                                      }
+                                    }),
+                                    onIncrement: () => setState(() {
+                                      if (draft.durationDays < 180) {
+                                        draft.durationDays++;
+                                      }
+                                    }),
+                                  ),
+                                  _InlineStepper(
+                                    label: 'Stock',
+                                    value: draft.stock,
+                                    onDecrement: () => setState(() {
+                                      if (draft.stock > 1) draft.stock--;
+                                    }),
+                                    onIncrement: () => setState(() {
+                                      if (draft.stock < 360) draft.stock++;
+                                    }),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ],
                         ],
                       ),
@@ -298,6 +354,72 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
                 SubtleDisclaimerText(text: l10n.t('disclaimer')),
               ],
             ),
+    );
+  }
+}
+
+class _InlineStepper extends StatelessWidget {
+  const _InlineStepper({
+    required this.label,
+    required this.value,
+    required this.onDecrement,
+    required this.onIncrement,
+  });
+
+  final String label;
+  final int value;
+  final VoidCallback onDecrement;
+  final VoidCallback onIncrement;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.hecwaColors;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: tokens.canvas,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(label, style: context.textStyles.labelSmall),
+          const SizedBox(width: 8),
+          InkWell(
+            onTap: onDecrement,
+            borderRadius: BorderRadius.circular(999),
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Icon(
+                LucideIcons.minus,
+                size: 14,
+                color: tokens.textSecondary,
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Text(
+              '$value',
+              style: context.textStyles.labelLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          InkWell(
+            onTap: onIncrement,
+            borderRadius: BorderRadius.circular(999),
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Icon(
+                LucideIcons.plus,
+                size: 14,
+                color: context.colors.primary,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

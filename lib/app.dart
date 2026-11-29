@@ -16,6 +16,7 @@ class HecwaApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(appRouterProvider);
     final settings = ref.watch(appSettingsProvider);
+    ref.watch(syncCoordinatorProvider);
 
     return MaterialApp.router(
       title: 'Hecwa — Health care with AI',

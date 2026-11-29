@@ -202,6 +202,121 @@ class CloudAgentService {
     );
     return dietGuide;
   }
+
+  /// Extracts a numeric reading from a glucometer or digital BP monitor screen photo
+  /// using `analyzeDocumentAgent` (`documentHint: 'vital_device'`).
+  Future<MeterReadingExtraction?> extractVitalFromMeterPhoto({
+    required Uint8List bytes,
+    required FamilyProfile profile,
+    required String languageCode,
+  }) async {
+    final callable = _functions.httpsCallable(
+      'analyzeDocumentAgent',
+      options: HttpsCallableOptions(timeout: const Duration(seconds: 60)),
+    );
+
+    final response = await callable.call<dynamic>({
+      'imageBase64': base64Encode(bytes),
+      'mimeType': 'image/jpeg',
+      'profileId': profile.id,
+      'language': languageCode,
+      'documentHint': 'lab',
+      'fallbackProfileContext': {
+        'profileId': profile.id,
+        'name': profile.name,
+        'relation': profile.relation,
+        'age': profile.age,
+        'gender': profile.gender,
+        'preferredLanguage': profile.preferredLanguage,
+        'allergies': profile.allergies,
+        'conditions': profile.conditions,
+        'activeMedications': const [],
+      },
+    });
+
+    final map = _deepConvertMap(response.data);
+    final result = DocumentAnalysisResult.fromFunctionResponse(
+      scanId: 'meter_${const Uuid().v4().substring(0, 8)}',
+      profileId: profile.id,
+      map: map,
+    );
+
+    final combined = [
+      result.summaryEn,
+      result.summaryLocalized,
+      ...result.labTests.map((t) => '${t.testName}: ${t.patientValue} ${t.unit}'),
+    ].join(' ');
+
+    // 1. Check BP pattern e.g. 144/90
+    final bpMatch = RegExp(r'\b(8\d|9\d|1\d{2}|2[0-4]\d)\s*/\s*(4\d|5\d|6\d|7\d|8\d|9\d|1[0-4]\d)\b')
+        .firstMatch(combined);
+    if (bpMatch != null) {
+      final sys = double.tryParse(bpMatch.group(1)!);
+      final dia = double.tryParse(bpMatch.group(2)!);
+      if (sys != null && dia != null) {
+        return MeterReadingExtraction(
+          type: 'bp',
+          value: sys,
+          secondaryValue: dia,
+          unit: 'mmHg',
+          note: 'Scanned from BP monitor photo',
+        );
+      }
+    }
+
+    // 2. Check structured labTest numericValue for sugar / HbA1c / cholesterol
+    for (final test in result.labTests) {
+      final name = test.testName.toLowerCase();
+      final numVal =
+          test.numericValue ??
+          double.tryParse(
+            RegExp(r'\d+(?:\.\d+)?').firstMatch(test.patientValue)?.group(0) ??
+                '',
+          );
+      if (numVal == null || numVal <= 0) continue;
+      if (name.contains('hba1c') || name.contains('a1c')) {
+        return MeterReadingExtraction(
+          type: 'hba1c',
+          value: numVal,
+          unit: '%',
+          note: 'Scanned from report/device photo',
+        );
+      }
+      if (name.contains('chol')) {
+        return MeterReadingExtraction(
+          type: 'cholesterol',
+          value: numVal,
+          unit: 'mg/dL',
+          note: 'Scanned from report/device photo',
+        );
+      }
+      if (name.contains('sugar') || name.contains('gluc')) {
+        return MeterReadingExtraction(
+          type: 'sugar',
+          value: numVal,
+          unit: 'mg/dL',
+          note: 'Scanned from glucometer photo',
+        );
+      }
+    }
+
+    // 3. Fallback single glucometer number (40..550 mg/dL)
+    final sugarMatch = RegExp(r'\b([4-9]\d|[1-4]\d{2}|5[0-4]\d)\b')
+        .firstMatch(combined);
+    if (sugarMatch != null) {
+      final val = double.tryParse(sugarMatch.group(1)!);
+      if (val != null) {
+        return MeterReadingExtraction(
+          type: 'sugar',
+          value: val,
+          unit: 'mg/dL',
+          note: 'Scanned from glucometer photo',
+        );
+      }
+    }
+
+    return null;
+  }
 }
 
 Map<String, dynamic> _deepConvertMap(dynamic raw) {

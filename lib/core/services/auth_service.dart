@@ -13,9 +13,12 @@ class AuthService {
   Stream<User?> get authStateChanges => _auth.authStateChanges();
   User? get currentUser => _auth.currentUser;
 
+  static const String _webServerClientId =
+      '5909863810-cce4ggle5mtg839aqje1v7tndj8qh8sk.apps.googleusercontent.com';
+
   Future<void> _ensureGoogleInitialized() async {
     if (kIsWeb || _googleInitialized) return;
-    await GoogleSignIn.instance.initialize();
+    await GoogleSignIn.instance.initialize(serverClientId: _webServerClientId);
     _googleInitialized = true;
   }
 

@@ -445,6 +445,41 @@ class LocalDbMobile implements LocalDbRepository {
   }
 
   @override
+  Future<List<FamilyProfile>> getUnsyncedProfiles() async {
+    final db = await _database;
+    final rows = await db.query('profiles', where: 'is_synced = 0');
+    return rows.map(FamilyProfile.fromSqliteMap).toList();
+  }
+
+  @override
+  Future<List<MedicationRecord>> getUnsyncedMedications() async {
+    final db = await _database;
+    final rows = await db.query('medications', where: 'is_synced = 0');
+    return rows.map(MedicationRecord.fromSqliteMap).toList();
+  }
+
+  @override
+  Future<List<DoseLogRecord>> getUnsyncedDoseLogs() async {
+    final db = await _database;
+    final rows = await db.query('dose_logs', where: 'is_synced = 0');
+    return rows.map(DoseLogRecord.fromSqliteMap).toList();
+  }
+
+  @override
+  Future<List<VitalRecord>> getUnsyncedVitals() async {
+    final db = await _database;
+    final rows = await db.query('vitals', where: 'is_synced = 0');
+    return rows.map(VitalRecord.fromSqliteMap).toList();
+  }
+
+  @override
+  Future<List<ScanRecord>> getUnsyncedScans() async {
+    final db = await _database;
+    final rows = await db.query('scans', where: 'is_synced = 0');
+    return rows.map(ScanRecord.fromSqliteMap).toList();
+  }
+
+  @override
   Future<void> markRecordSynced(String table, String id) async {
     final db = await _database;
     await db.update(

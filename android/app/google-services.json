@@ -12,7 +12,20 @@
           "package_name": "com.hecwa.app"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "5909863810-gl3psvs4uhdv2r4gl3liv6htn22969tn.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.hecwa.app",
+            "certificate_hash": "a08e3333ad79747f9ff96f7ec81d207ddabfd8e5"
+          }
+        },
+        {
+          "client_id": "5909863810-cce4ggle5mtg839aqje1v7tndj8qh8sk.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyBVn954_iIDZ0Fx1XSK8Bldxi0FVzhPIhg"
@@ -20,7 +33,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "5909863810-cce4ggle5mtg839aqje1v7tndj8qh8sk.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }

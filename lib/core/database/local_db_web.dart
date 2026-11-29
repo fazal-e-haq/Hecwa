@@ -339,6 +339,36 @@ class LocalDbWeb implements LocalDbRepository {
   }
 
   @override
+  Future<List<FamilyProfile>> getUnsyncedProfiles() async {
+    await init();
+    return _profiles.values.where((e) => !e.isSynced).toList();
+  }
+
+  @override
+  Future<List<MedicationRecord>> getUnsyncedMedications() async {
+    await init();
+    return _medications.values.where((e) => !e.isSynced).toList();
+  }
+
+  @override
+  Future<List<DoseLogRecord>> getUnsyncedDoseLogs() async {
+    await init();
+    return _doseLogs.values.where((e) => !e.isSynced).toList();
+  }
+
+  @override
+  Future<List<VitalRecord>> getUnsyncedVitals() async {
+    await init();
+    return _vitals.values.where((e) => !e.isSynced).toList();
+  }
+
+  @override
+  Future<List<ScanRecord>> getUnsyncedScans() async {
+    await init();
+    return _scans.values.where((e) => !e.isSynced).toList();
+  }
+
+  @override
   Future<void> markRecordSynced(String table, String id) async {
     await init();
     switch (table) {

@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import '../models/hecwa_models.dart';
 
 class AgentTraceEntry {
   const AgentTraceEntry({
@@ -506,6 +507,67 @@ class DocumentAnalysisResult {
       imageUrl: imageUrl,
     );
   }
+
+  /// Hydrates a full [DocumentAnalysisResult] from a persisted [ScanRecord]
+  /// so users can re-open historical scans in Sehat File with full details & Agent Trace.
+  factory DocumentAnalysisResult.fromScanRecord(
+    ScanRecord record, {
+    String language = 'en',
+  }) {
+    final extracted = record.extracted;
+    final isAsset = record.imageUrl.startsWith('assets/');
+    return DocumentAnalysisResult(
+      scanId: record.id,
+      profileId: record.profileId,
+      documentType: record.type,
+      clinicOrLabName: (extracted['clinicOrLabName'] ?? '').toString(),
+      patientNameOnDoc: (extracted['patientNameOnDoc'] ?? '').toString(),
+      language: language,
+      modelUsed: 'gemini-3.8-flash',
+      summaryLocalized: record.summaryLocalized,
+      summaryEn: record.summaryEn,
+      medicines: _mapList(extracted['medicines'])
+          .map(ExtractedMedicineItem.fromMap)
+          .toList(),
+      labTests: _mapList(extracted['labTests'])
+          .map(ExtractedLabTestItem.fromMap)
+          .toList(),
+      unclearItems: _mapList(extracted['unclearItems'])
+          .map(UnclearHandwritingItem.fromMap)
+          .toList(),
+      safety: SafetyAuditSummary.fromMap(record.safety),
+      draftSchedule: const [],
+      totalPotentialSavingsPkr:
+          (extracted['totalPotentialSavingsPkr'] is num)
+              ? (extracted['totalPotentialSavingsPkr'] as num).toInt()
+              : 0,
+      trace: record.trace
+          .whereType<Map<String, dynamic>>()
+          .map(AgentTraceEntry.fromMap)
+          .toList(),
+      disclaimer:
+          'This information is for guidance only — always consult a qualified doctor or pharmacist.',
+      imageAssetPath: isAsset ? record.imageUrl : null,
+      imageUrl: isAsset ? '' : record.imageUrl,
+    );
+  }
+}
+
+/// Structured reading parsed from a glucometer or BP monitor screen photo.
+class MeterReadingExtraction {
+  const MeterReadingExtraction({
+    required this.type, // 'sugar' | 'bp' | 'hba1c' | 'cholesterol'
+    required this.value,
+    this.secondaryValue,
+    required this.unit,
+    required this.note,
+  });
+
+  final String type;
+  final double value;
+  final double? secondaryValue;
+  final String unit;
+  final String note;
 }
 
 Map<String, dynamic> _asMap(dynamic raw) {

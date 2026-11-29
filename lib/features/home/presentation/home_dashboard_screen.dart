@@ -21,6 +21,7 @@ class HomeDashboardScreen extends ConsumerWidget {
     final activeProfile = ref.watch(activeProfileProvider);
     final meds = ref.watch(activeProfileMedicationsProvider).valueOrNull ?? const [];
     final logs = ref.watch(activeProfileDoseLogsProvider).valueOrNull ?? const [];
+    final unsyncedCount = ref.watch(unsyncedCountProvider).valueOrNull ?? 0;
     final savingsPkr =
         ref.watch(totalEstimatedPkrSavingsProvider).valueOrNull ?? 0;
 
@@ -53,9 +54,11 @@ class HomeDashboardScreen extends ConsumerWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           InlineStatusDot(
-                            label: isOnline
-                                ? l10n.t('cloud_gemini')
-                                : l10n.t('offline_gemma'),
+                            label: !isOnline
+                                ? (unsyncedCount > 0
+                                      ? '${l10n.t('offline_gemma')} · $unsyncedCount queued'
+                                      : l10n.t('offline_gemma'))
+                                : l10n.t('cloud_gemini'),
                             color: isOnline
                                 ? colors.primary
                                 : tokens.offlineBadgeForeground,
@@ -347,24 +350,20 @@ class HomeDashboardScreen extends ConsumerWidget {
                   logs: logs,
                   onToggleDose: (med, slotTime, currentStatus) async {
                     if (activeProfile == null) return;
-                    final now = DateTime.now();
-                    final dateKey =
-                        '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
                     final nextStatus =
-                        currentStatus == 'taken' ? 'skipped' : 'taken';
-                    final log = DoseLogRecord(
-                      id: 'log_${med.id}_${dateKey}_${slotTime.replaceAll(':', '')}',
-                      profileId: activeProfile.id,
-                      medId: med.id,
-                      scheduledAt: now.millisecondsSinceEpoch,
-                      status: nextStatus,
-                      takenAt: nextStatus == 'taken'
-                          ? now.millisecondsSinceEpoch
-                          : null,
-                      updatedAt: now.millisecondsSinceEpoch,
-                    );
-                    await ref.read(syncServiceProvider).saveDoseLog(log);
+                        currentStatus == 'taken' ? 'pending' : 'taken';
+                    await ref
+                        .read(syncServiceProvider)
+                        .logDoseAction(
+                          medication: med,
+                          date: DateTime.now(),
+                          slotTime: slotTime,
+                          nextStatus: nextStatus,
+                          previousStatus: currentStatus,
+                        );
                     ref.invalidate(activeProfileDoseLogsProvider);
+                    ref.invalidate(activeProfileMedicationsProvider);
+                    ref.invalidate(unsyncedCountProvider);
                   },
                 ),
 

@@ -44,6 +44,11 @@ abstract class LocalDbRepository {
 
   // Offline Sync Queue
   Future<int> getUnsyncedCount();
+  Future<List<FamilyProfile>> getUnsyncedProfiles();
+  Future<List<MedicationRecord>> getUnsyncedMedications();
+  Future<List<DoseLogRecord>> getUnsyncedDoseLogs();
+  Future<List<VitalRecord>> getUnsyncedVitals();
+  Future<List<ScanRecord>> getUnsyncedScans();
   Future<void> markRecordSynced(String table, String id);
 
   // Sign-out cleanup (preserves seeded medicines & interactions)

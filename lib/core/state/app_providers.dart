@@ -9,6 +9,7 @@ import '../localization/hecwa_l10n.dart';
 import '../models/hecwa_models.dart';
 import '../services/auth_service.dart';
 import '../services/hecwa_sync_service.dart';
+import '../services/notification_service.dart';
 
 /// SharedPreferences instance injected at startup.
 final sharedPrefsProvider = Provider<SharedPreferences>((ref) {
@@ -247,4 +248,90 @@ final totalEstimatedPkrSavingsProvider = FutureProvider<int>((ref) async {
   return meds
       .where((m) => m.active)
       .fold<int>(0, (sum, m) => sum + m.estimatedPkrSavings);
+});
+
+/// Count of local records (`is_synced = 0`) waiting to sync to Cloud Firestore.
+final unsyncedCountProvider = FutureProvider<int>((ref) async {
+  ref.watch(familyProfilesProvider);
+  ref.watch(activeProfileMedicationsProvider);
+  ref.watch(activeProfileDoseLogsProvider);
+  ref.watch(activeProfileVitalsProvider);
+  return ref.watch(localDbProvider).getUnsyncedCount();
+});
+
+/// Background lifecycle coordinator mounted at root [HecwaApp]:
+/// 1. Drains offline `is_synced = 0` queue whenever internet reconnects.
+/// 2. Subscribes to live Firestore medications so Web-confirmed schedules sync
+///    to Android and schedule exact alarms in real time.
+/// 3. Processes foreground Android notification actions (Taken / Skip).
+final syncCoordinatorProvider = Provider<void>((ref) {
+  StreamSubscription? medStreamSub;
+  StreamSubscription<DoseNotificationEvent>? notifSub;
+
+  // 1. Auto-flush offline SQLite sync queue when connectivity comes online.
+  ref.listen<AsyncValue<bool>>(connectivityOnlineProvider, (prev, next) {
+    final nowOnline = next.valueOrNull ?? false;
+    final wasOnline = prev?.valueOrNull ?? false;
+    if (nowOnline && !wasOnline) {
+      unawaited(() async {
+        final synced = await ref.read(syncServiceProvider).syncPendingRecords();
+        if (synced > 0) {
+          ref.invalidate(unsyncedCountProvider);
+          ref.invalidate(familyProfilesProvider);
+          ref.invalidate(activeProfileMedicationsProvider);
+          ref.invalidate(activeProfileDoseLogsProvider);
+          ref.invalidate(activeProfileVitalsProvider);
+        }
+      }());
+    }
+  });
+
+  // 2. Real-time Web ↔ Android medication schedule sync for active profile.
+  void attachMedListener(FamilyProfile? profile) {
+    medStreamSub?.cancel();
+    medStreamSub = null;
+    if (profile == null) return;
+    medStreamSub = ref
+        .read(syncServiceProvider)
+        .subscribeProfileMedications(
+          profileId: profile.id,
+          profileName: profile.name,
+          onUpdated: () {
+            ref.invalidate(activeProfileMedicationsProvider);
+            ref.invalidate(totalEstimatedPkrSavingsProvider);
+          },
+        );
+  }
+
+  attachMedListener(ref.read(activeProfileProvider));
+  ref.listen<FamilyProfile?>(activeProfileProvider, (_, next) {
+    attachMedListener(next);
+  });
+
+  // 3. Foreground Android notification action listener (Taken / Skip).
+  notifSub = ref.read(notificationServiceProvider).actionStream.listen((
+    event,
+  ) async {
+    if (event.actionId != 'taken' && event.actionId != 'skip') return;
+    final meds = await ref.read(localDbProvider).getMedications(event.profileId);
+    final med = meds.where((m) => m.id == event.medId).firstOrNull;
+    if (med == null) return;
+
+    await ref
+        .read(syncServiceProvider)
+        .logDoseAction(
+          medication: med,
+          date: DateTime.now(),
+          slotTime: event.slotTime,
+          nextStatus: event.actionId == 'taken' ? 'taken' : 'skipped',
+        );
+    ref.invalidate(activeProfileDoseLogsProvider);
+    ref.invalidate(activeProfileMedicationsProvider);
+    ref.invalidate(unsyncedCountProvider);
+  });
+
+  ref.onDispose(() {
+    medStreamSub?.cancel();
+    notifSub?.cancel();
+  });
 });
