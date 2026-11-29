@@ -106,17 +106,30 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Minimal Header: Brand Name + Quiet Language Selector
+                  // Minimal Header: Responsive Brand Logo + Quiet Language Selector
                   Row(
                     children: [
-                      Text(
-                        l10n.t('app_name'),
-                        style: context.textStyles.titleLarge?.copyWith(
-                          color: colors.primary,
-                          fontWeight: FontWeight.w800,
+                      Expanded(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const HecwaBrandLogo(preset: HecwaLogoSize.header),
+                            const SizedBox(width: 10),
+                            Flexible(
+                              child: Text(
+                                l10n.t('app_name'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: context.textStyles.titleLarge?.copyWith(
+                                  color: colors.primary,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      const Spacer(),
+                      const SizedBox(width: 8),
                       PopupMenuButton<HecwaLanguage>(
                         initialValue: settings.language,
                         onSelected: (lang) => ref

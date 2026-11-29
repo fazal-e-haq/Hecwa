@@ -4,7 +4,7 @@
     "start_url": ".",
     "display": "standalone",
     "background_color": "#F5F7F6",
-    "theme_color": "#0F766E",
+    "theme_color": "#137F6E",
     "description": "Multilingual Pakistani family health AI agent for prescriptions, lab reports, duplicate-salt & allergy safety audits, verified PKR savings, and medicine reminders.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,

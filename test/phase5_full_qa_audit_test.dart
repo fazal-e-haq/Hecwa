@@ -9,6 +9,7 @@ import 'package:hecwa/core/models/hecwa_models.dart';
 import 'package:hecwa/core/services/hecwa_sync_service.dart';
 import 'package:hecwa/core/state/app_providers.dart';
 import 'package:hecwa/core/theme/app_theme.dart';
+import 'package:hecwa/core/widgets/hecwa_common_widgets.dart';
 import 'package:hecwa/features/assistant/presentation/assistant_screen.dart';
 import 'package:hecwa/features/auth/presentation/auth_screen.dart';
 import 'package:hecwa/features/home/presentation/home_dashboard_screen.dart';
@@ -261,6 +262,77 @@ void main() {
             reason: 'Overflow or runtime exception on ${screen.runtimeType}',
           );
         }
+      },
+    );
+
+    testWidgets(
+      'HecwaBrandLogo renders PNG responsively with zero overflow across compact, landscape, tablet & desktop screens',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({'hecwa_lang': 'en'});
+        final prefs = await SharedPreferences.getInstance();
+
+        final viewports = <Size>[
+          const Size(320, 568), // compact phone
+          const Size(640, 360), // landscape phone
+          const Size(768, 1024), // tablet
+          const Size(1440, 900), // widescreen desktop
+        ];
+
+        final splashLogoSizes = <double>[];
+
+        for (final vp in viewports) {
+          tester.view.physicalSize = vp;
+          tester.view.devicePixelRatio = 1.0;
+
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [sharedPrefsProvider.overrideWithValue(prefs)],
+              child: MaterialApp(
+                theme: AppTheme.light(),
+                home: const SplashScreen(autoNavigate: false),
+              ),
+            ),
+          );
+          await tester.pump(const Duration(milliseconds: 400));
+
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: 'Splash overflow at viewport $vp',
+          );
+          final logoFinder = find.byType(HecwaBrandLogo);
+          expect(logoFinder, findsOneWidget);
+          splashLogoSizes.add(tester.getSize(logoFinder).width);
+
+          // Also verify AuthScreen & OnboardingScreen headers with responsive logo
+          for (final screen in const <Widget>[
+            OnboardingScreen(),
+            AuthScreen(),
+          ]) {
+            await tester.pumpWidget(
+              ProviderScope(
+                overrides: [sharedPrefsProvider.overrideWithValue(prefs)],
+                child: MaterialApp(theme: AppTheme.light(), home: screen),
+              ),
+            );
+            await tester.pump(const Duration(milliseconds: 350));
+            expect(
+              tester.takeException(),
+              isNull,
+              reason: '${screen.runtimeType} overflow at viewport $vp',
+            );
+            expect(find.byType(HecwaBrandLogo), findsOneWidget);
+          }
+        }
+
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        // Confirm responsive scaling: compact phone < tablet/desktop
+        expect(splashLogoSizes[0], lessThan(splashLogoSizes[2]));
+        expect(splashLogoSizes[1], lessThan(splashLogoSizes[3]));
       },
     );
   });

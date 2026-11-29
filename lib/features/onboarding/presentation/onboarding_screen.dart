@@ -95,14 +95,27 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                           icon: const Icon(LucideIcons.arrowLeft, size: 22),
                         )
                       else
-                        Text(
-                          l10n.t('app_name'),
-                          style: context.textStyles.titleLarge?.copyWith(
-                            color: colors.primary,
-                            fontWeight: FontWeight.w800,
+                        Expanded(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const HecwaBrandLogo(preset: HecwaLogoSize.header),
+                              const SizedBox(width: 10),
+                              Flexible(
+                                child: Text(
+                                  l10n.t('app_name'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: context.textStyles.titleLarge?.copyWith(
+                                    color: colors.primary,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      const Spacer(),
+                      if (_currentPage > 0) const Spacer(),
                       TextButton(
                         onPressed: _finishOnboarding,
                         child: Text(

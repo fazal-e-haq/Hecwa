@@ -115,6 +115,74 @@ class HecwaSurface extends StatelessWidget {
   }
 }
 
+/// Responsive preset sizing for the official Hecwa PNG brand mark.
+enum HecwaLogoSize { splash, header, sidebar }
+
+/// Responsive, crisp PNG brand logo widget (`assets/illustrations/brand_logo.png`).
+/// Automatically adapts its dimensions and corner radius across compact phones,
+/// landscape screens, tablets, and widescreen desktop browsers.
+class HecwaBrandLogo extends StatelessWidget {
+  const HecwaBrandLogo({
+    super.key,
+    this.preset = HecwaLogoSize.header,
+    this.sizeOverride,
+    this.elevated = false,
+  });
+
+  final HecwaLogoSize preset;
+  final double? sizeOverride;
+  final bool elevated;
+
+  static double resolveSize(BuildContext context, HecwaLogoSize preset) {
+    final screen = MediaQuery.sizeOf(context);
+    switch (preset) {
+      case HecwaLogoSize.splash:
+        final byShortSide = (screen.shortestSide * 0.25).clamp(84.0, 132.0);
+        final byHeight = (screen.height * 0.24).clamp(72.0, 132.0);
+        return byShortSide < byHeight ? byShortSide : byHeight;
+      case HecwaLogoSize.header:
+        return (screen.width * 0.085).clamp(32.0, 40.0);
+      case HecwaLogoSize.sidebar:
+        return screen.width >= 1120 ? 44.0 : 40.0;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dim = sizeOverride ?? resolveSize(context, preset);
+    final radius = (dim * 0.27).clamp(8.0, 36.0);
+
+    return Container(
+      width: dim,
+      height: dim,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        boxShadow: elevated
+            ? [
+                BoxShadow(
+                  color: const Color(0xFF137F6E).withValues(alpha: 0.22),
+                  blurRadius: dim * 0.28,
+                  offset: Offset(0, dim * 0.09),
+                ),
+              ]
+            : null,
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: Image.asset(
+          'assets/illustrations/brand_logo.png',
+          width: dim,
+          height: dim,
+          fit: BoxFit.cover,
+          filterQuality: FilterQuality.high,
+          gaplessPlayback: true,
+          semanticLabel: 'Hecwa logo',
+        ),
+      ),
+    );
+  }
+}
+
 /// Clean, editorial Illustration / Asset Placeholder Slot.
 /// Automatically renders `Image.asset(assetPath)` once you drop the artwork file
 /// into `assets/illustrations/` or `assets/icons/`. Until then, renders a serene,
@@ -153,6 +221,8 @@ class HecwaAssetSlot extends StatelessWidget {
           width: width,
           height: height,
           fit: BoxFit.contain,
+          filterQuality: FilterQuality.high,
+          gaplessPlayback: true,
           errorBuilder: (context, _, _) => _EmptyIllustrationPlaceholder(
             label: label,
             assetName: assetPath.split('/').last,

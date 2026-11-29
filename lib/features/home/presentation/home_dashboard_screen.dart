@@ -47,10 +47,14 @@ class HomeDashboardScreen extends ConsumerWidget {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(22, 18, 22, 120),
             children: [
-              // 1. Serene Greeting Header + Minimal Avatar Family Switcher
+              // 1. Serene Greeting Header + Responsive Brand Mark + Family Switcher
               FadeSlideIn(
                 child: Row(
                   children: [
+                    if (MediaQuery.sizeOf(context).width < 840) ...[
+                      const HecwaBrandLogo(preset: HecwaLogoSize.header),
+                      const SizedBox(width: 12),
+                    ],
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,

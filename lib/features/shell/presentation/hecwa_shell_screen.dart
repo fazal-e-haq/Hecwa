@@ -88,14 +88,9 @@ class HecwaShellScreen extends ConsumerWidget {
                                 ? MainAxisSize.max
                                 : MainAxisSize.min,
                             children: [
-                              const HecwaAssetSlot(
-                                assetPath: 'assets/illustrations/brand_logo.png',
-                                label: 'Logo',
-                                dimensionsHint: '512×512',
-                                width: 42,
-                                height: 42,
-                                radius: 13,
-                                compact: true,
+                              HecwaBrandLogo(
+                                preset: HecwaLogoSize.sidebar,
+                                sizeOverride: extended ? 44 : 40,
                               ),
                               if (extended) ...[
                                 const SizedBox(width: 12),

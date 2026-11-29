@@ -71,68 +71,72 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     final colors = context.colors;
     final tokens = context.hecwaColors;
 
+    final logoSize = HecwaBrandLogo.resolveSize(context, HecwaLogoSize.splash);
+    final auraSize = logoSize * 1.42;
+
     return Scaffold(
       backgroundColor: tokens.canvas,
       body: SafeArea(
         child: Center(
-          child: AnimatedBuilder(
-            animation: Listenable.merge([_introCtrl, _breatheCtrl]),
-            builder: (context, _) {
-              final auraScale = 1.0 + (_breatheCtrl.value * 0.14);
-              return FadeTransition(
-                opacity: _fadeIn,
-                child: ScaleTransition(
-                  scale: _scaleIn,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          Transform.scale(
-                            scale: auraScale,
-                            child: Container(
-                              width: 144,
-                              height: 144,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: tokens.primarySoftTint.withValues(
-                                  alpha: 0.65,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+            child: AnimatedBuilder(
+              animation: Listenable.merge([_introCtrl, _breatheCtrl]),
+              builder: (context, _) {
+                final auraScale = 1.0 + (_breatheCtrl.value * 0.14);
+                return FadeTransition(
+                  opacity: _fadeIn,
+                  child: ScaleTransition(
+                    scale: _scaleIn,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            Transform.scale(
+                              scale: auraScale,
+                              child: Container(
+                                width: auraSize,
+                                height: auraSize,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: tokens.primarySoftTint.withValues(
+                                    alpha: 0.65,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                          const HecwaAssetSlot(
-                            assetPath: 'assets/illustrations/brand_logo.png',
-                            label: 'Hecwa Logo',
-                            dimensionsHint: '512×512',
-                            width: 100,
-                            height: 100,
-                            radius: 28,
-                            compact: true,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 28),
-                      Text(
-                        l10n.t('app_name'),
-                        style: context.textStyles.displaySmall?.copyWith(
-                          color: colors.primary,
-                          fontWeight: FontWeight.w800,
+                            HecwaBrandLogo(
+                              preset: HecwaLogoSize.splash,
+                              sizeOverride: logoSize,
+                              elevated: true,
+                            ),
+                          ],
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        l10n.t('tagline'),
-                        style: context.textStyles.bodyLarge?.copyWith(
-                          color: tokens.textSecondary,
+                        SizedBox(height: (logoSize * 0.26).clamp(16.0, 32.0)),
+                        Text(
+                          l10n.t('app_name'),
+                          textAlign: TextAlign.center,
+                          style: context.textStyles.displaySmall?.copyWith(
+                            color: colors.primary,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 8),
+                        Text(
+                          l10n.t('tagline'),
+                          textAlign: TextAlign.center,
+                          style: context.textStyles.bodyLarge?.copyWith(
+                            color: tokens.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
         ),
       ),
