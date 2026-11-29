@@ -1,11 +1,11 @@
 {
-    "name": "hecwa",
-    "short_name": "hecwa",
+    "name": "Hecwa — Health care with AI",
+    "short_name": "Hecwa",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#F5F7F6",
+    "theme_color": "#0F766E",
+    "description": "Multilingual Pakistani family health AI agent for prescriptions, lab reports, duplicate-salt & allergy safety audits, verified PKR savings, and medicine reminders.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

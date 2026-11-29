@@ -182,14 +182,28 @@ class HecwaSyncService {
       }
     }
 
-    // 3. Dose Logs
+    // 3. Dose Logs (Firestore rules strictly allow taken|missed|skipped; pending deletes remote doc)
     for (final l in await _localDb.getUnsyncedDoseLogs()) {
       try {
-        await upload(
-          'users/$uid/profiles/${l.profileId}/doseLogs',
-          l.id,
-          l.toFirestore(),
-        );
+        if (l.status == 'pending') {
+          if (customUploader != null) {
+            await customUploader(
+              'users/$uid/profiles/${l.profileId}/doseLogs',
+              l.id,
+              {'_deleted': true},
+            );
+          } else {
+            await _profilesCol(
+              uid,
+            ).doc(l.profileId).collection('doseLogs').doc(l.id).delete();
+          }
+        } else {
+          await upload(
+            'users/$uid/profiles/${l.profileId}/doseLogs',
+            l.id,
+            l.toFirestore(),
+          );
+        }
         await _localDb.markRecordSynced('dose_logs', l.id);
         syncedCount++;
       } catch (e) {
@@ -417,11 +431,14 @@ class HecwaSyncService {
     final uid = _uid;
     if (uid == null) return;
     try {
-      await _profilesCol(uid)
-          .doc(stamped.profileId)
-          .collection('doseLogs')
-          .doc(stamped.id)
-          .set(stamped.toFirestore(), SetOptions(merge: true));
+      final docRef = _profilesCol(
+        uid,
+      ).doc(stamped.profileId).collection('doseLogs').doc(stamped.id);
+      if (stamped.status == 'pending') {
+        await docRef.delete();
+      } else {
+        await docRef.set(stamped.toFirestore(), SetOptions(merge: true));
+      }
       await _localDb.markRecordSynced('dose_logs', stamped.id);
     } catch (e) {
       debugPrint('DoseLog queued for offline sync: $e');

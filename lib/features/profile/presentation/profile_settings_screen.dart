@@ -49,7 +49,7 @@ class ProfileSettingsScreen extends ConsumerWidget {
           // 1. Minimal Horizontal Circular Family Avatar Strip
           if (profiles.isNotEmpty)
             SizedBox(
-              height: 86,
+              height: 102,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: profiles.length,
@@ -62,6 +62,7 @@ class ProfileSettingsScreen extends ConsumerWidget {
                     onTap: () =>
                         ref.read(activeProfileIdProvider.notifier).state = p.id,
                     child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
                         AnimatedContainer(
                           duration: const Duration(milliseconds: 220),
@@ -95,12 +96,18 @@ class ProfileSettingsScreen extends ConsumerWidget {
                           ),
                         ),
                         const SizedBox(height: 6),
-                        Text(
-                          p.name.split(' ').first,
-                          style: context.textStyles.labelMedium?.copyWith(
-                            color: selected
-                                ? colors.primary
-                                : tokens.textSecondary,
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 76),
+                          child: Text(
+                            p.name.split(' ').first,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: context.textStyles.labelMedium?.copyWith(
+                              color: selected
+                                  ? colors.primary
+                                  : tokens.textSecondary,
+                            ),
                           ),
                         ),
                       ],

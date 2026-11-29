@@ -2,7 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../core/models/hecwa_models.dart';
+import '../../../core/services/places_service.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/theme/hecwa_colors.dart';
 import '../../../core/widgets/hecwa_common_widgets.dart';
@@ -273,7 +275,7 @@ class HomeDashboardScreen extends ConsumerWidget {
                       label: '1122',
                       fg: tokens.dangerForeground,
                       bg: tokens.dangerBackground,
-                      onTap: () => context.go('/assistant'),
+                      onTap: () => _openEmergencySheet(context),
                     ),
                   ],
                 ),
@@ -373,6 +375,99 @@ class HomeDashboardScreen extends ConsumerWidget {
           ),
         ),
       ),
+    );
+  }
+
+  Future<void> _openEmergencySheet(BuildContext context) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) {
+        final tokens = ctx.hecwaColors;
+        final erPlace = PlacesService.buildMapsFallback(
+          facilityType: 'Emergency Hospital',
+          specialistKeyword: 'Emergency Room',
+        ).places.first;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(24, 14, 24, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SheetHandle(),
+              Row(
+                children: [
+                  Icon(
+                    LucideIcons.shieldAlert,
+                    color: tokens.dangerForeground,
+                    size: 22,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Emergency Rescue 1122',
+                      style: ctx.textStyles.headlineSmall?.copyWith(
+                        color: tokens.dangerForeground,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'For chest pain, severe breathing trouble, stroke signs, fainting, or heavy bleeding — call 1122 immediately.',
+                style: ctx.textStyles.bodyMedium,
+              ),
+              const SizedBox(height: 20),
+              FilledButton.icon(
+                onPressed: () async {
+                  final uri = Uri(scheme: 'tel', path: '1122');
+                  if (await canLaunchUrl(uri)) {
+                    await launchUrl(uri);
+                  } else if (ctx.mounted) {
+                    Navigator.pop(ctx);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Dial 1122 immediately for Emergency Rescue Pakistan.'),
+                      ),
+                    );
+                  }
+                },
+                style: FilledButton.styleFrom(
+                  backgroundColor: tokens.dangerForeground,
+                ),
+                icon: const Icon(LucideIcons.phoneCall, size: 18),
+                label: const Text('Call 1122 Now'),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final uri = Uri.tryParse(erPlace.mapsUrl);
+                  if (uri != null && await canLaunchUrl(uri)) {
+                    await launchUrl(uri, mode: LaunchMode.externalApplication);
+                  }
+                },
+                icon: Icon(
+                  LucideIcons.mapPin,
+                  size: 17,
+                  color: tokens.dangerForeground,
+                ),
+                label: Text(
+                  'Nearest Emergency Room',
+                  style: TextStyle(color: tokens.dangerForeground),
+                ),
+              ),
+              const SizedBox(height: 6),
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  context.go('/assistant');
+                },
+                child: const Text('Open Sehat Assistant'),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 

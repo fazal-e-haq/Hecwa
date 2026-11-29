@@ -34,6 +34,7 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
   int _stageIndex = 0;
   String? _compressionInfo;
   String? _errorMessage;
+  String? _failedSampleAsset;
   Timer? _stageTimer;
 
   static const _agentStages = [
@@ -85,8 +86,9 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
     final isOnline = ref.read(connectivityOnlineProvider).valueOrNull ?? true;
     if (!isOnline) {
       setState(() {
+        _failedSampleAsset = assetPath;
         _errorMessage =
-            'You are currently offline. You can still search all $_catalogCount Pakistani medicines and same-salt prices below.';
+            'You are currently offline. You can search all $_catalogCount Pakistani medicines below${assetPath != null ? ', or run our local Offline Safety Audit on this sample' : ''}.';
       });
       return;
     }
@@ -97,6 +99,7 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
     setState(() {
       _isAnalyzing = true;
       _errorMessage = null;
+      _failedSampleAsset = null;
       _compressionInfo = null;
     });
     _startStageTicker();
@@ -136,15 +139,31 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
       }
     } catch (_) {
       if (mounted) {
-        setState(
-          () => _errorMessage =
-              'Could not complete cloud scan right now. Please verify Vertex AI API is enabled on hecwa-ai and try again.',
-        );
+        setState(() {
+          _failedSampleAsset = assetPath;
+          _errorMessage =
+              'Could not reach Cloud Vertex AI right now (check GCP Billing / Vertex AI API on hecwa-ai).';
+        });
       }
     } finally {
       _stageTimer?.cancel();
       if (mounted) setState(() => _isAnalyzing = false);
     }
+  }
+
+  Future<void> _runOfflineDemoAudit(String assetPath) async {
+    final profile = await _ensureActiveProfile();
+    if (profile == null) return;
+    final lang = ref.read(appSettingsProvider).language.code;
+    final result = await ref
+        .read(cloudAgentServiceProvider)
+        .runOfflineDemoSampleAudit(
+          assetPath: assetPath,
+          profile: profile,
+          languageCode: lang,
+        );
+    ref.read(latestScanResultProvider.notifier).state = result;
+    if (mounted) context.push('/scan/result');
   }
 
   Future<void> _pickImage(ImageSource source) async {
@@ -383,11 +402,29 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
             HecwaSurface(
               color: tokens.dangerBackground,
               padding: const EdgeInsets.all(16),
-              child: Text(
-                _errorMessage!,
-                style: context.textStyles.bodyMedium?.copyWith(
-                  color: tokens.dangerForeground,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _errorMessage!,
+                    style: context.textStyles.bodyMedium?.copyWith(
+                      color: tokens.dangerForeground,
+                    ),
+                  ),
+                  if (_failedSampleAsset != null) ...[
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: () =>
+                          _runOfflineDemoAudit(_failedSampleAsset!),
+                      icon: Icon(
+                        LucideIcons.shieldCheck,
+                        size: 16,
+                        color: colors.primary,
+                      ),
+                      label: const Text('Run Local Offline Safety Audit'),
+                    ),
+                  ],
+                ],
               ),
             ),
             const SizedBox(height: 18),

@@ -382,42 +382,47 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
                                 style: context.textStyles.labelSmall,
                               ),
                               const SizedBox(height: 3),
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.baseline,
-                                textBaseline: TextBaseline.alphabetic,
-                                children: [
-                                  Text(
-                                    reading,
-                                    style: context.textStyles.headlineSmall,
-                                  ),
-                                  const SizedBox(width: 5),
-                                  Flexible(
-                                    child: Text(
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                                  textBaseline: TextBaseline.alphabetic,
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        reading,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: context.textStyles.headlineSmall,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(
                                       v.unit,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: context.textStyles.bodyMedium,
                                     ),
-                                  ),
-                                ],
-                              ),
-                              if (v.note.isNotEmpty)
-                                Text(
-                                  v.note,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: context.textStyles.bodyMedium,
+                                  ],
                                 ),
-                            ],
+                                if (v.note.isNotEmpty)
+                                  Text(
+                                    v.note,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: context.textStyles.bodyMedium,
+                                  ),
+                              ],
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        InlineStatusDot(
-                          label: elevated ? 'Monitor' : 'Normal',
-                          color: elevated
-                              ? tokens.cautionForeground
-                              : tokens.safeForeground,
-                        ),
+                          const SizedBox(width: 8),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 88),
+                            child: InlineStatusDot(
+                              label: elevated ? 'Monitor' : 'Normal',
+                              color: elevated
+                                  ? tokens.cautionForeground
+                                  : tokens.safeForeground,
+                            ),
+                          ),
                       ],
                     ),
                   ),
@@ -775,50 +780,49 @@ class _VitalTrendChartCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 10,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(spec.label, style: context.textStyles.labelMedium),
-                    const SizedBox(height: 4),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.baseline,
-                      textBaseline: TextBaseline.alphabetic,
-                      children: [
-                        Text(
-                          latestReadingStr,
-                          style: context.textStyles.displaySmall,
-                        ),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: Text(
-                            spec.unit,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: context.textStyles.bodyMedium,
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (insight != null) ...[
-                      const SizedBox(height: 4),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(spec.label, style: context.textStyles.labelMedium),
+                  const SizedBox(height: 4),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
                       Text(
-                        insight.deltaLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.textStyles.labelSmall?.copyWith(
-                          color: insight.isElevated
-                              ? tokens.cautionForeground
-                              : tokens.safeForeground,
-                          fontWeight: FontWeight.w700,
-                        ),
+                        latestReadingStr,
+                        style: context.textStyles.displaySmall,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        spec.unit,
+                        style: context.textStyles.bodyMedium,
                       ),
                     ],
+                  ),
+                  if (insight != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      insight.deltaLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.textStyles.labelSmall?.copyWith(
+                        color: insight.isElevated
+                            ? tokens.cautionForeground
+                            : tokens.safeForeground,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ],
-                ),
+                ],
               ),
               BouncyTap(
                 scale: 0.94,
