@@ -2,642 +2,312 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
-import '../../../core/models/hecwa_models.dart';
-import '../../../core/services/places_service.dart';
-import '../../../core/state/app_providers.dart';
-import '../../../core/theme/hecwa_colors.dart';
-import '../../../core/widgets/hecwa_common_widgets.dart';
-import 'hecwa_pendulum_hero.dart';
 
-/// Screen 2 — Viral Interactive Swinging-Logo Pendulum Hero + Calm Clinical Care Sheet.
-/// Adapts seamlessly across Desktop Web (full-bleed hero + floating dark top nav pill)
-/// and Mobile App (two-tier hero header + Soft Mist Daily Care sheet below).
-class HomeDashboardScreen extends ConsumerStatefulWidget {
+import '../../../core/localization/hecwa_l10n.dart';
+import '../../../core/models/diet_guide_models.dart';
+import '../../../core/models/hecwa_models.dart';
+import '../../../core/responsive/responsive_layout.dart';
+import '../../../core/services/reminder_time.dart';
+import '../../../core/state/app_providers.dart';
+import '../../../core/services/tracker_and_vital_analytics.dart';
+import '../../../core/theme/hecwa_colors.dart';
+import '../../../core/widgets/app_widgets.dart';
+import 'food_guide_detail_sheet.dart';
+
+enum _FoodFilter { all, cooked, fruits, vegetables, limit }
+
+final _foodFilterProvider = StateProvider.autoDispose<_FoodFilter>(
+  (ref) => _FoodFilter.all,
+);
+final _doseExpandedProvider = StateProvider.autoDispose<bool>((ref) => false);
+
+/// Daily care dashboard. The only animated subtree is the hidden dose list,
+/// which keeps expansion responsive on low-end phones.
+class HomeDashboardScreen extends ConsumerWidget {
   const HomeDashboardScreen({super.key});
 
   @override
-  ConsumerState<HomeDashboardScreen> createState() =>
-      _HomeDashboardScreenState();
-}
-
-class _HomeDashboardScreenState extends ConsumerState<HomeDashboardScreen> {
-  final ScrollController _scrollController = ScrollController();
-  final GlobalKey _careSectionKey = GlobalKey();
-
-  @override
-  void dispose() {
-    _scrollController.dispose();
-    super.dispose();
-  }
-
-  void _scrollToCareSection() {
-    final target = _careSectionKey.currentContext;
-    if (target != null) {
-      Scrollable.ensureVisible(
-        target,
-        duration: const Duration(milliseconds: 520),
-        curve: Curves.easeOutCubic,
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final l10n = ref.watch(l10nProvider);
-    final isOnline = ref.watch(connectivityOnlineProvider).valueOrNull ?? true;
-    final profiles = ref.watch(familyProfilesProvider).valueOrNull ?? const [];
-    final activeProfile = ref.watch(activeProfileProvider);
-    final meds =
-        ref.watch(activeProfileMedicationsProvider).valueOrNull ?? const [];
-    final logs =
-        ref.watch(activeProfileDoseLogsProvider).valueOrNull ?? const [];
-    final unsyncedCount = ref.watch(unsyncedCountProvider).valueOrNull ?? 0;
-    final savingsPkr =
-        ref.watch(totalEstimatedPkrSavingsProvider).valueOrNull ?? 0;
+    final profile = ref.watch(activeProfileProvider);
+    final meds = ref.watch(activeProfileMedicationsProvider).valueOrNull ?? [];
+    final logs = ref.watch(activeProfileDoseLogsProvider).valueOrNull ?? [];
+    final firstName = _name(profile?.name);
+    final foodFilter = ref.watch(_foodFilterProvider);
+    final expanded = ref.watch(_doseExpandedProvider);
 
-    final colors = context.colors;
-    final tokens = context.hecwaColors;
-    final activeFirstName =
-        activeProfile?.name.split(' ').first ?? 'Family';
-    final isDesktop = MediaQuery.sizeOf(context).width >= 860;
+    final isMobile = HecwaBreakpoints.isMobile(context);
+    final hPad = HecwaBreakpoints.horizontalPadding(context);
 
-    final scanCard = FadeSlideIn(
-      delay: const Duration(milliseconds: 90),
-      child: BouncyTap(
-        scale: 0.985,
-        onTap: () => context.go('/scan'),
-        child: Container(
-          padding: const EdgeInsets.all(22),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [colors.primary, tokens.primaryGradientEnd],
-            ),
-            borderRadius: BorderRadius.circular(28),
-            boxShadow: [
-              BoxShadow(
-                color: colors.primary.withValues(alpha: 0.22),
-                blurRadius: 26,
-                offset: const Offset(0, 12),
-              ),
-            ],
+    return HecwaResponsiveLayout(
+      showAppBar: false,
+      showAiFab: false,
+      selectedNavIndex: 0,
+      scrollable: true,
+      padding: EdgeInsets.fromLTRB(hPad, 16, hPad, isMobile ? 120 : 28),
+      onRefresh: () async {
+        await ref.read(familyProfilesProvider.notifier).refreshFromCloud();
+        ref.invalidate(activeProfileMedicationsProvider);
+        ref.invalidate(activeProfileDoseLogsProvider);
+      },
+      body: Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: HecwaBreakpoints.contentMaxWidth(context),
           ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      l10n.t('scan_parchi'),
-                      style: context.textStyles.headlineSmall?.copyWith(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      savingsPkr > 0
-                          ? 'Rs. $savingsPkr potential PKR savings found across active meds'
-                          : 'Understand handwritten Rx & lab slips in your language',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.textStyles.bodyMedium?.copyWith(
-                        color: Colors.white.withValues(alpha: 0.88),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 10,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            'Scan Now',
-                            style: context.textStyles.labelLarge?.copyWith(
-                              color: colors.primary,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Icon(
-                            LucideIcons.arrowRight,
-                            size: 16,
-                            color: colors.primary,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 14),
-              const HecwaAssetSlot(
-                assetPath: 'assets/illustrations/home_hero_scan.png',
-                label: 'Scan Art',
-                dimensionsHint: '240×240',
-                width: 92,
-                height: 92,
-                radius: 22,
-                darkOnEmerald: true,
-                compact: true,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-
-    final dosesSection = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        FadeSlideIn(
-          delay: const Duration(milliseconds: 140),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  l10n.t('todays_doses'),
-                  style: context.textStyles.titleLarge,
-                ),
-              ),
-              TextButton(
-                onPressed: () => context.go('/tracker'),
-                child: const Text('See all'),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 10),
-        if (profiles.isEmpty)
-          HecwaSurface(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Set up your family care vault',
-                  style: context.textStyles.titleMedium,
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Add Ammi, Abbu, or yourself — or load our realistic Pakistani demo family in one tap.',
-                  style: context.textStyles.bodyMedium,
-                ),
-                const SizedBox(height: 16),
-                FilledButton(
-                  onPressed: () => ref
-                      .read(familyProfilesProvider.notifier)
-                      .seedDemoHousehold(),
-                  child: const Text('Load Ammi Demo Household'),
-                ),
-              ],
-            ),
-          )
-        else
-          _CleanDoseList(
-            profile: activeProfile,
-            medications: meds,
-            logs: logs,
-            onToggleDose: (med, slotTime, currentStatus) async {
-              if (activeProfile == null) return;
-              final nextStatus =
-                  currentStatus == 'taken' ? 'pending' : 'taken';
-              await ref
-                  .read(syncServiceProvider)
-                  .logDoseAction(
-                    medication: med,
-                    date: DateTime.now(),
-                    slotTime: slotTime,
-                    nextStatus: nextStatus,
-                    previousStatus: currentStatus,
-                  );
-              ref.invalidate(activeProfileDoseLogsProvider);
-              ref.invalidate(activeProfileMedicationsProvider);
-              ref.invalidate(unsyncedCountProvider);
-            },
-          ),
-      ],
-    );
-
-    return Scaffold(
-      backgroundColor: tokens.canvas,
-      body: RefreshIndicator(
-        color: colors.primary,
-        onRefresh: () async {
-          await ref.read(familyProfilesProvider.notifier).refreshFromCloud();
-          ref.invalidate(activeProfileMedicationsProvider);
-          ref.invalidate(activeProfileDoseLogsProvider);
-          ref.invalidate(totalEstimatedPkrSavingsProvider);
-        },
-        child: SingleChildScrollView(
-          controller: _scrollController,
-          physics: const AlwaysScrollableScrollPhysics(),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // 1. Full-Bleed Viral Swinging-Logo Pendulum Hero Stage
-              HecwaPendulumHero(
+              _Header(
+                firstName: firstName,
+                profile: profile,
                 l10n: l10n,
-                isOnline: isOnline,
-                unsyncedCount: unsyncedCount,
-                activeFirstName: activeFirstName,
-                activeRelation: activeProfile?.relation ?? 'Switch',
-                savingsPkr: savingsPkr,
-                onNavigate: (route) => context.go(route),
-                onSwitchProfile: () => _openFamilySwitcherSheet(
-                  context,
-                  ref,
-                  profiles,
-                  activeProfile,
-                ),
-                onEmergency1122: () => _openEmergencySheet(context),
-                onScrollToCare: _scrollToCareSection,
-              ),
-
-              // 2. Rising Calm Clinical Soft-Mist Daily Care Sheet
-              Transform.translate(
-                offset: const Offset(0, -22),
-                child: Container(
-                  key: _careSectionKey,
-                  decoration: BoxDecoration(
-                    color: tokens.canvas,
-                    borderRadius: const BorderRadius.vertical(
-                      top: Radius.circular(32),
-                    ),
-                  ),
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 1080),
-                      child: Padding(
-                        padding: EdgeInsets.fromLTRB(
-                          isDesktop ? 36 : 22,
-                          14,
-                          isDesktop ? 36 : 22,
-                          isDesktop ? 56 : 120,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            // Subtle editorial sheet handle
-                            Center(
-                              child: Container(
-                                width: 38,
-                                height: 4,
-                                margin: const EdgeInsets.only(bottom: 18),
-                                decoration: BoxDecoration(
-                                  color: tokens.dividerSubtle,
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                              ),
-                            ),
-
-                            // Care Status Heading + Subtle Allergy Guard Whisper
-                            FadeSlideIn(
-                              child: Wrap(
-                                spacing: 12,
-                                runSpacing: 10,
-                                alignment: WrapAlignment.spaceBetween,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      InlineStatusDot(
-                                        label: !isOnline
-                                            ? (unsyncedCount > 0
-                                                  ? '${l10n.t('offline_gemma')} · $unsyncedCount queued'
-                                                  : l10n.t('offline_gemma'))
-                                            : l10n.t('cloud_gemini'),
-                                        color: isOnline
-                                            ? colors.primary
-                                            : tokens.offlineBadgeForeground,
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        activeProfile != null
-                                            ? '$activeFirstName\'s Care'
-                                            : l10n.t('app_name'),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style:
-                                            context.textStyles.headlineMedium,
-                                      ),
-                                    ],
-                                  ),
-                                  if (activeProfile != null &&
-                                      activeProfile.allergies.isNotEmpty)
-                                    SemanticTag(
-                                      label:
-                                          'Allergy: ${activeProfile.allergies.first}',
-                                      tone: ClinicalTone.danger,
-                                      icon: LucideIcons.shieldAlert,
-                                    ),
-                                ],
-                              ),
-                            ),
-
-                            const SizedBox(height: 22),
-
-                            // 3. Minimal 4-Column Pastel Circle Quick Actions
-                            FadeSlideIn(
-                              delay: const Duration(milliseconds: 70),
-                              child: Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  _QuickCircleAction(
-                                    icon: LucideIcons.flaskConical,
-                                    label: 'Labs',
-                                    fg: tokens.safeForeground,
-                                    bg: tokens.safeBackground,
-                                    onTap: () => context.go('/scan'),
-                                  ),
-                                  _QuickCircleAction(
-                                    icon: LucideIcons.activity,
-                                    label: 'Vitals',
-                                    fg: colors.primary,
-                                    bg: tokens.primarySoftTint,
-                                    onTap: () => context.go('/records'),
-                                  ),
-                                  _QuickCircleAction(
-                                    icon: LucideIcons.sparkles,
-                                    label: 'Assistant',
-                                    fg: tokens.offlineBadgeForeground,
-                                    bg: tokens.offlineBadgeBackground,
-                                    onTap: () => context.go('/assistant'),
-                                  ),
-                                  _QuickCircleAction(
-                                    icon: LucideIcons.phoneCall,
-                                    label: '1122',
-                                    fg: tokens.dangerForeground,
-                                    bg: tokens.dangerBackground,
-                                    onTap: () => _openEmergencySheet(context),
-                                  ),
-                                ],
-                              ),
-                            ),
-
-                            const SizedBox(height: 26),
-
-                            // 4. Desktop 2-Column Editorial Grid vs Mobile Stack
-                            if (isDesktop)
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Expanded(flex: 6, child: dosesSection),
-                                  const SizedBox(width: 24),
-                                  Expanded(
-                                    flex: 5,
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        const SizedBox(height: 44),
-                                        scanCard,
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              )
-                            else ...[
-                              scanCard,
-                              const SizedBox(height: 26),
-                              dosesSection,
-                            ],
-
-                            const SizedBox(height: 24),
-                            SubtleDisclaimerText(text: l10n.t('disclaimer')),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _openEmergencySheet(BuildContext context) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) {
-        final tokens = ctx.hecwaColors;
-        final erPlace = PlacesService.buildMapsFallback(
-          facilityType: 'Emergency Hospital',
-          specialistKeyword: 'Emergency Room',
-        ).places.first;
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(24, 14, 24, 28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const SheetHandle(),
-              Row(
-                children: [
-                  Icon(
-                    LucideIcons.shieldAlert,
-                    color: tokens.dangerForeground,
-                    size: 22,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Emergency Rescue 1122',
-                      style: ctx.textStyles.headlineSmall?.copyWith(
-                        color: tokens.dangerForeground,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'For chest pain, severe breathing trouble, stroke signs, fainting, or heavy bleeding — call 1122 immediately.',
-                style: ctx.textStyles.bodyMedium,
+                onTap: () => context.go('/profile'),
               ),
               const SizedBox(height: 20),
-              FilledButton.icon(
-                onPressed: () async {
-                  final uri = Uri(scheme: 'tel', path: '1122');
-                  if (await canLaunchUrl(uri)) {
-                    await launchUrl(uri);
-                  } else if (ctx.mounted) {
-                    Navigator.pop(ctx);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Dial 1122 immediately for Emergency Rescue Pakistan.'),
-                      ),
+              AppText(
+                '${l10n.t('home_feeling_prefix')} $firstName, ${l10n.t('home_feeling_suffix')}',
+                variant: AppTextVariant.headlineSmall,
+                color: context.hecwaColors.textPrimary,
+                fontWeight: FontWeight.w700,
+                height: 1.18,
+              ),
+              const SizedBox(height: 18),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 480),
+                  child: _QuickActions(l10n: l10n),
+                ),
+              ),
+              const SizedBox(height: 24),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final doses = _DoseSection(
+                    profile: profile,
+                    medications: meds,
+                    logs: logs,
+                    l10n: l10n,
+                    expanded: expanded,
+                    onExpanded: (value) =>
+                        ref.read(_doseExpandedProvider.notifier).state = value,
+                    onToggle: (med, time, status) =>
+                        _toggleDose(ref, profile, med, time, status),
+                  );
+                  final food = _FoodSection(
+                    profile: profile,
+                    l10n: l10n,
+                    selected: foodFilter,
+                    onChanged: (value) =>
+                        ref.read(_foodFilterProvider.notifier).state = value,
+                  );
+                  if (constraints.maxWidth < 760) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [doses, const SizedBox(height: 28), food],
                     );
                   }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(flex: 5, child: doses),
+                      const SizedBox(width: 28),
+                      Expanded(flex: 5, child: food),
+                    ],
+                  );
                 },
-                style: FilledButton.styleFrom(
-                  backgroundColor: tokens.dangerForeground,
-                ),
-                icon: const Icon(LucideIcons.phoneCall, size: 18),
-                label: const Text('Call 1122 Now'),
-              ),
-              const SizedBox(height: 10),
-              OutlinedButton.icon(
-                onPressed: () async {
-                  final uri = Uri.tryParse(erPlace.mapsUrl);
-                  if (uri != null && await canLaunchUrl(uri)) {
-                    await launchUrl(uri, mode: LaunchMode.externalApplication);
-                  }
-                },
-                icon: Icon(
-                  LucideIcons.mapPin,
-                  size: 17,
-                  color: tokens.dangerForeground,
-                ),
-                label: Text(
-                  'Nearest Emergency Room',
-                  style: TextStyle(color: tokens.dangerForeground),
-                ),
-              ),
-              const SizedBox(height: 6),
-              TextButton(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  context.go('/assistant');
-                },
-                child: const Text('Open Sehat Assistant'),
               ),
             ],
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 
-  Future<void> _openFamilySwitcherSheet(
-    BuildContext context,
+  static String _name(String? name) {
+    final clean = name?.trim() ?? '';
+    return clean.isEmpty ? 'Family' : clean.split(RegExp(r'\s+')).first;
+  }
+
+  static Future<void> _toggleDose(
     WidgetRef ref,
-    List<FamilyProfile> profiles,
-    FamilyProfile? activeProfile,
+    FamilyProfile? profile,
+    MedicationRecord medication,
+    String time,
+    String status,
   ) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) {
-        final colors = ctx.colors;
-        final tokens = ctx.hecwaColors;
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(24, 14, 24, 28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SheetHandle(),
-              Text('Switch Family Member', style: ctx.textStyles.headlineSmall),
-              const SizedBox(height: 16),
-              ...profiles.map((p) {
-                final selected = p.id == activeProfile?.id;
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: ListTile(
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    tileColor: selected ? tokens.primarySoftTint : tokens.canvas,
-                    leading: CircleAvatar(
-                      backgroundColor: selected
-                          ? colors.primary
-                          : tokens.surfaceElevated,
-                      foregroundColor: selected
-                          ? Colors.white
-                          : tokens.textPrimary,
-                      child: Text(
-                        p.name.isNotEmpty ? p.name[0].toUpperCase() : 'F',
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    title: Text(p.name, style: ctx.textStyles.titleMedium),
-                    subtitle: Text(
-                      '${p.relation} · Age ${p.age}',
-                      style: ctx.textStyles.bodyMedium,
-                    ),
-                    trailing: selected
-                        ? Icon(LucideIcons.check, color: colors.primary)
-                        : null,
-                    onTap: () {
-                      ref.read(activeProfileIdProvider.notifier).state = p.id;
-                      Navigator.pop(ctx);
-                    },
-                  ),
-                );
-              }),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    context.go('/profile');
-                  },
-                  icon: const Icon(LucideIcons.userPlus, size: 18),
-                  label: const Text('Manage Family Profiles'),
-                ),
-              ),
-            ],
-          ),
+    if (profile == null) return;
+    await ref
+        .read(syncServiceProvider)
+        .logDoseAction(
+          medication: medication,
+          date: DateTime.now(),
+          slotTime: time,
+          nextStatus: status == 'taken' ? 'pending' : 'taken',
+          previousStatus: status,
         );
-      },
-    );
+    ref.invalidate(activeProfileDoseLogsProvider);
+    ref.invalidate(activeProfileMedicationsProvider);
+    ref.invalidate(unsyncedCountProvider);
   }
 }
 
-class _QuickCircleAction extends StatelessWidget {
-  const _QuickCircleAction({
-    required this.icon,
-    required this.label,
-    required this.fg,
-    required this.bg,
+class _Header extends StatelessWidget {
+  const _Header({
+    required this.firstName,
+    required this.profile,
+    required this.l10n,
     required this.onTap,
   });
 
+  final String firstName;
+  final FamilyProfile? profile;
+  final HecwaL10n l10n;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final tokens = context.hecwaColors;
+    return Row(
+      children: [
+        BouncyTap(
+          onTap: onTap,
+          child: Container(
+            width: 48,
+            height: 48,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: tokens.primarySoftTint,
+              shape: BoxShape.circle,
+            ),
+            child: AppText(
+              firstName[0].toUpperCase(),
+              variant: AppTextVariant.titleLarge,
+              color: colors.primary,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: BouncyTap(
+            onTap: onTap,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                AppText(
+                  l10n.t('welcome_back'),
+                  variant: AppTextVariant.labelMedium,
+                  color: tokens.textSecondary,
+                ),
+                AppText(
+                  profile?.name ?? firstName,
+                  variant: AppTextVariant.titleMedium,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  color: tokens.textPrimary,
+                  fontWeight: FontWeight.w700,
+                ),
+              ],
+            ),
+          ),
+        ),
+        AppIconButton(
+          tooltip: 'Notifications',
+          variant: AppIconButtonVariant.tonal,
+          onPressed: () => context.push('/notifications'),
+          icon: LucideIcons.bell,
+          iconSize: 20,
+        ),
+      ],
+    );
+  }
+}
+
+class _QuickActions extends StatelessWidget {
+  const _QuickActions({required this.l10n});
+  final HecwaL10n l10n;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final tokens = context.hecwaColors;
+    return Row(
+      children: [
+        _Action(
+          icon: LucideIcons.flaskConical,
+          label: l10n.t('lab_report'),
+          foreground: tokens.safeForeground,
+          background: tokens.safeBackground,
+          onTap: () => context.push('/scan'),
+        ),
+        _Action(
+          icon: LucideIcons.activity,
+          label: l10n.t('log_vitals'),
+          foreground: colors.primary,
+          background: tokens.primarySoftTint,
+          onTap: () => context.go('/records'),
+        ),
+        _Action(
+          icon: LucideIcons.scanLine,
+          label: l10n.t('scan_report'),
+          foreground: tokens.offlineBadgeForeground,
+          background: tokens.offlineBadgeBackground,
+          onTap: () => context.push('/scan'),
+        ),
+        _Action(
+          icon: LucideIcons.calendarCheck,
+          label: l10n.t('nav_tracker'),
+          foreground: tokens.cautionForeground,
+          background: tokens.cautionBackground,
+          onTap: () => context.go('/tracker'),
+        ),
+      ],
+    );
+  }
+}
+
+class _Action extends StatelessWidget {
+  const _Action({
+    required this.icon,
+    required this.label,
+    required this.foreground,
+    required this.background,
+    required this.onTap,
+  });
   final IconData icon;
   final String label;
-  final Color fg;
-  final Color bg;
+  final Color foreground;
+  final Color background;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     return Expanded(
       child: BouncyTap(
-        scale: 0.93,
+        scale: 0.9,
         onTap: onTap,
         child: Column(
-          mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 58,
-              height: 58,
-              decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
-              child: Icon(icon, color: fg, size: 24),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: context.textStyles.labelMedium?.copyWith(
-                color: context.hecwaColors.textPrimary,
+              width: 56,
+              height: 56,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: background,
+                shape: BoxShape.circle,
               ),
+              child: Icon(icon, color: foreground, size: 22),
+            ),
+            const SizedBox(height: 7),
+            AppText(
+              label,
+              variant: AppTextVariant.labelSmall,
+              maxLines: 2,
+              textAlign: TextAlign.center,
+              overflow: TextOverflow.ellipsis,
+              height: 1.1,
             ),
           ],
         ),
@@ -646,143 +316,389 @@ class _QuickCircleAction extends StatelessWidget {
   }
 }
 
-class _CleanDoseList extends StatelessWidget {
-  const _CleanDoseList({
+class _DoseSection extends StatelessWidget {
+  const _DoseSection({
     required this.profile,
     required this.medications,
     required this.logs,
-    required this.onToggleDose,
+    required this.l10n,
+    required this.expanded,
+    required this.onExpanded,
+    required this.onToggle,
   });
-
   final FamilyProfile? profile;
   final List<MedicationRecord> medications;
   final List<DoseLogRecord> logs;
-  final Future<void> Function(
-    MedicationRecord med,
-    String time,
-    String currentStatus,
-  )
-  onToggleDose;
+  final HecwaL10n l10n;
+  final bool expanded;
+  final ValueChanged<bool> onExpanded;
+  final Future<void> Function(MedicationRecord, String, String) onToggle;
 
   @override
   Widget build(BuildContext context) {
-    final activeMeds = medications.where((m) => m.active).toList();
-    if (profile == null || activeMeds.isEmpty) {
-      return HecwaSurface(
-        child: Text(
-          'No scheduled doses today. Tap the emerald Scan button below to scan a parchi and draft reminders.',
-          style: context.textStyles.bodyMedium,
+    final slots = TrackerAnalytics.buildSlotsForDate(
+      medications: medications,
+      logs: logs,
+      date: DateTime.now(),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: AppText(
+                l10n.t('todays_doses'),
+                variant: AppTextVariant.titleLarge,
+              ),
+            ),
+            if (slots.length > 1)
+              Semantics(
+                expanded: expanded,
+                child: AppButton.text(
+                  onPressed: () => onExpanded(!expanded),
+                  label: expanded ? 'Collapse' : 'Expand',
+                  compact: true,
+                ),
+              ),
+          ],
         ),
-      );
-    }
+        const SizedBox(height: 10),
+        if (profile == null || slots.isEmpty)
+          AppCard(child: AppText(l10n.t('no_doses_today')))
+        else
+          _DoseStack(
+            slots: slots,
+            l10n: l10n,
+            expanded: expanded,
+            onToggle: onToggle,
+          ),
+      ],
+    );
+  }
+}
 
-    final now = DateTime.now();
-    final dateKey =
-        '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+class _DoseStack extends StatelessWidget {
+  const _DoseStack({
+    required this.slots,
+    required this.l10n,
+    required this.expanded,
+    required this.onToggle,
+  });
+  final List<ScheduledDoseSlot> slots;
+  final HecwaL10n l10n;
+  final bool expanded;
+  final Future<void> Function(MedicationRecord, String, String) onToggle;
 
-    final slots = <(MedicationRecord, String, String)>[];
-    for (final med in activeMeds) {
-      for (final time in med.times) {
-        slots.add((med, time, _periodLabel(time)));
-      }
-    }
-    slots.sort((a, b) => a.$2.compareTo(b.$2));
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.hecwaColors;
+    final layers = (slots.length - 1).clamp(0, 2);
+    final complete = slots.where((slot) => slot.isTaken).length;
+    Widget card(ScheduledDoseSlot slot, {bool first = false}) => AppCard(
+      key: ValueKey(slot.logId),
+      radius: 19,
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: tokens.primarySoftTint,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  LucideIcons.pill,
+                  color: context.colors.primary,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    AppText(
+                      '${slot.medication.brand} ${slot.medication.strength}',
+                      variant: AppTextVariant.titleMedium,
+                    ),
+                    AppText(
+                      [
+                        formatDoseTime(slot.time),
+                        slot.periodLabel,
+                        if (slot.medication.withFood == 'before_food' ||
+                            slot.medication.withFood == 'after_food')
+                          l10n.t(slot.medication.withFood),
+                        if (slot.isSkipped) 'Skipped',
+                      ].join(' · '),
+                      variant: AppTextVariant.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              AppIconButton(
+                tooltip: slot.isTaken ? 'Mark pending' : 'Mark taken',
+                onPressed: () =>
+                    onToggle(slot.medication, slot.time, slot.status),
+                icon: slot.isTaken
+                    ? LucideIcons.circleCheck
+                    : LucideIcons.circle,
+                color: slot.isTaken
+                    ? context.colors.primary
+                    : tokens.textSecondary,
+              ),
+            ],
+          ),
+          if (first) ...[
+            const SizedBox(height: 12),
+            LinearProgressIndicator(
+              value: complete / slots.length,
+              minHeight: 3,
+              borderRadius: BorderRadius.circular(4),
+              color: context.colors.primary,
+              backgroundColor: tokens.primarySoftTint,
+            ),
+            const SizedBox(height: 6),
+            AppText(
+              '$complete/${slots.length} ${l10n.t('doses_complete')}',
+              variant: AppTextVariant.labelSmall,
+            ),
+          ],
+        ],
+      ),
+    );
+    late final remaining = Column(
+      children: [
+        for (final slot in slots.skip(1))
+          Padding(padding: const EdgeInsets.only(top: 8), child: card(slot)),
+      ],
+    );
+    return RepaintBoundary(
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(end: expanded ? 1 : 0),
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 340),
+        curve: Curves.easeInOutCubic,
+        child: card(slots.first, first: true),
+        builder: (context, t, front) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Stack(
+              children: [
+                for (int layer = layers; layer > 0; layer--)
+                  Positioned(
+                    left: 11.0 * layer,
+                    right: 11.0 * layer,
+                    bottom: (layers - layer) * 8.0 * (1 - t),
+                    height: 30,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        color: Color.lerp(
+                          tokens.surfaceElevated,
+                          context.colors.primary,
+                          .11 * layer,
+                        ),
+                      ),
+                    ),
+                  ),
+                Padding(
+                  padding: EdgeInsets.only(bottom: 8.0 * layers * (1 - t)),
+                  child: front,
+                ),
+              ],
+            ),
+            if (t > 0)
+              ClipRect(
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  heightFactor: t,
+                  child: IgnorePointer(
+                    ignoring: !expanded,
+                    child: ExcludeSemantics(
+                      excluding: !expanded,
+                      child: remaining,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
+class _FoodSection extends StatelessWidget {
+  const _FoodSection({
+    required this.profile,
+    required this.l10n,
+    required this.selected,
+    required this.onChanged,
+  });
+  final FamilyProfile? profile;
+  final HecwaL10n l10n;
+  final _FoodFilter selected;
+  final ValueChanged<_FoodFilter> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final guide = DietGuide.fromMap(profile?.dietGuide);
+    final allItems = _resolveFoodItems(guide, l10n);
+    final items = allItems
+        .where(
+          (item) =>
+              selected == _FoodFilter.all ||
+              _categoryMatchesFilter(item.category, selected),
+        )
+        .toList();
     final colors = context.colors;
     final tokens = context.hecwaColors;
 
     return Column(
-      children: slots.take(5).map((slot) {
-        final med = slot.$1;
-        final time = slot.$2;
-        final period = slot.$3;
-        final logId = 'log_${med.id}_${dateKey}_${time.replaceAll(':', '')}';
-        final matchingLog = logs.where((l) => l.id == logId).firstOrNull;
-        final status = matchingLog?.status ?? 'pending';
-        final isTaken = status == 'taken';
-
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: HecwaSurface(
-            radius: 22,
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 56,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        time,
-                        style: context.textStyles.titleMedium?.copyWith(
-                          color: isTaken ? tokens.textMuted : colors.primary,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      Text(period, style: context.textStyles.labelSmall),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '${med.brand} ${med.strength}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.textStyles.titleMedium?.copyWith(
-                          decoration: isTaken
-                              ? TextDecoration.lineThrough
-                              : null,
-                          color: isTaken
-                              ? tokens.textMuted
-                              : tokens.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${med.salt} · ${med.withFood.replaceAll('_', ' ')}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.textStyles.bodyMedium,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 10),
-                BouncyTap(
-                  scale: 0.88,
-                  onTap: () => onToggleDose(med, time, status),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 220),
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: isTaken ? colors.primary : tokens.canvas,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      LucideIcons.check,
-                      size: 19,
-                      color: isTaken ? Colors.white : tokens.textMuted,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AppText(
+          l10n.t('food_recommendations'),
+          variant: AppTextVariant.titleLarge,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        if (guide.basedOnSummary.isNotEmpty) ...[
+          const SizedBox(height: 2),
+          AppText(
+            guide.basedOnSummary,
+            variant: AppTextVariant.bodySmall,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            color: tokens.textSecondary,
           ),
-        );
-      }).toList(),
+        ],
+        const SizedBox(height: 12),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          physics: const BouncingScrollPhysics(),
+          child: Row(
+            children: _FoodFilter.values.map((filter) {
+              final active = filter == selected;
+              return Padding(
+                padding: const EdgeInsetsDirectional.only(end: 8),
+                child: BouncyTap(
+                  scale: .95,
+                  onTap: () => onChanged(filter),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 9,
+                    ),
+                    decoration: BoxDecoration(
+                      color: active ? colors.primary : tokens.surfaceElevated,
+                      borderRadius: BorderRadius.circular(99),
+                      border: active
+                          ? null
+                          : Border.all(color: tokens.subtleBorder),
+                    ),
+                    child: AppText(
+                      _filterLabel(filter, l10n),
+                      variant: AppTextVariant.labelMedium,
+                      color: active ? Colors.white : tokens.textSecondary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        const SizedBox(height: 14),
+        _FoodCards(
+          items: items,
+          l10n: l10n,
+          profile: profile,
+          basedOnSummary: guide.basedOnSummary,
+          disclaimer: guide.disclaimer,
+        ),
+      ],
     );
   }
+}
 
-  String _periodLabel(String hhmm) {
-    final hour = int.tryParse(hhmm.split(':').first) ?? 8;
-    if (hour < 12) return 'Subah';
-    if (hour < 17) return 'Dopahar';
-    return 'Raat';
+bool _categoryMatchesFilter(FoodCategory category, _FoodFilter filter) =>
+    switch (filter) {
+      _FoodFilter.all => true,
+      _FoodFilter.cooked => category == FoodCategory.cooked,
+      _FoodFilter.fruits => category == FoodCategory.fruits,
+      _FoodFilter.vegetables => category == FoodCategory.vegetables,
+      _FoodFilter.limit => category == FoodCategory.limit,
+    };
+
+List<FoodRecommendationItem> _resolveFoodItems(
+  DietGuide guide,
+  HecwaL10n l10n,
+) {
+  List<FoodRecommendationItem> withFallback(
+    FoodCategory category,
+    String fallbackKey,
+  ) {
+    final existing = guide.itemsFor(category);
+    if (existing.isNotEmpty) return existing.take(4).toList();
+    return [
+      FoodRecommendationItem.fromDynamic(
+        l10n.t(fallbackKey),
+        category: category,
+        index: 0,
+      ),
+    ];
   }
+
+  return [
+    ...withFallback(FoodCategory.cooked, 'food_fallback_cooked'),
+    ...withFallback(FoodCategory.fruits, 'food_fallback_fruits'),
+    ...withFallback(FoodCategory.vegetables, 'food_fallback_vegetables'),
+    ...withFallback(FoodCategory.limit, 'food_fallback_limit'),
+  ];
+}
+
+class _FoodCards extends StatelessWidget {
+  const _FoodCards({
+    required this.items,
+    required this.l10n,
+    required this.profile,
+    required this.basedOnSummary,
+    required this.disclaimer,
+  });
+  final List<FoodRecommendationItem> items;
+  final HecwaL10n l10n;
+  final FamilyProfile? profile;
+  final String basedOnSummary;
+  final String disclaimer;
+
+  @override
+  Widget build(BuildContext context) {
+    return FoodRecommendationStackDeck(
+      key: ValueKey(items.map((e) => e.id).join('|')),
+      items: items,
+      l10n: l10n,
+      profile: profile,
+      basedOnSummary: basedOnSummary,
+      disclaimer: disclaimer,
+    );
+  }
+}
+
+String _filterLabel(_FoodFilter filter, HecwaL10n l10n) {
+  return switch (filter) {
+    _FoodFilter.all => l10n.t('food_all'),
+    _FoodFilter.cooked => l10n.t('food_cooked'),
+    _FoodFilter.fruits => l10n.t('food_fruits'),
+    _FoodFilter.vegetables => l10n.t('food_vegetables'),
+    _FoodFilter.limit => l10n.t('food_limit'),
+  };
 }

@@ -7,6 +7,7 @@ import 'package:hecwa/core/database/local_db_mobile.dart';
 import 'package:hecwa/core/models/hecwa_models.dart';
 import 'package:hecwa/core/state/app_providers.dart';
 import 'package:hecwa/core/theme/app_theme.dart';
+import 'package:hecwa/core/widgets/hecwa_common_widgets.dart';
 import 'package:hecwa/features/home/presentation/home_dashboard_screen.dart';
 import 'package:hecwa/features/scan/presentation/scan_result_screen.dart';
 import 'package:hecwa/features/shell/presentation/hecwa_shell_screen.dart';
@@ -291,7 +292,7 @@ void main() {
           find.text(
             'This information is for guidance only — always consult a qualified doctor or pharmacist.',
           ),
-          findsOneWidget,
+          findsNothing,
         );
 
         // Verify progressive disclosure on medicine row (tap expands purpose & DRAP link)
@@ -385,12 +386,23 @@ void main() {
         );
 
         await tester.pump(const Duration(milliseconds: 600));
-        expect(find.text('Labs'), findsOneWidget);
-        expect(find.text('Vitals'), findsOneWidget);
-        expect(find.text('Assistant'), findsOneWidget);
-        expect(find.text('1122'), findsOneWidget);
+        expect(find.byIcon(LucideIcons.flaskConical), findsOneWidget);
+        expect(find.byIcon(LucideIcons.scanLine), findsOneWidget);
+        expect(find.text("Today's Doses"), findsOneWidget);
+        expect(find.text('Recommended Food'), findsOneWidget);
+        expect(find.text('1122'), findsNothing);
+        expect(find.textContaining('Cloud Gemini'), findsNothing);
+        expect(find.byType(SubtleDisclaimerText), findsNothing);
+        expect(find.byType(HecwaBrandLogo), findsNothing);
+        expect(find.text('Glucophage 500mg'), findsOneWidget);
+        await tester.ensureVisible(find.text('Expand'));
+        await tester.tap(find.text('Expand'));
+        await tester.pumpAndSettle();
         expect(find.text('Glucophage 500mg'), findsNWidgets(2));
-        expect(find.text('Illustration\nRequired'), findsOneWidget);
+        await tester.tap(find.text('Collapse'));
+        await tester.pumpAndSettle();
+        expect(find.text('Glucophage 500mg'), findsOneWidget);
+        expect(find.textContaining('Known Allergies'), findsNothing);
         expect(tester.takeException(), isNull);
 
         // 2. Desktop Web 1280x900 sidebar rail (including 42x42 brand logo slot)

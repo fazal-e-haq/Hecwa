@@ -1,0 +1,438 @@
+[
+  {
+    "id": "headache",
+    "title": "Headache & Tension Head Pain",
+    "keywords": [
+      "headache", "head ache", "headec", "head pain", "head hurts", "head hurting",
+      "sar dard", "sir dard", "sar mein dard", "سر درد", "سر میں درد", "سردرد", "सिर दर्द", "سر خوږ"
+    ],
+    "homeSteps": [
+      "Drink 1–2 full glasses of plain water (dehydration is a very common headache trigger).",
+      "Rest in a quiet, dimly lit room away from phone/laptop screens for 20–30 minutes.",
+      "Apply a cool damp cloth on your forehead or a warm compress on the back of your neck if muscles feel tight.",
+      "If you have high blood pressure or skipped a meal, check your BP and eat a light snack."
+    ],
+    "otcCandidates": [
+      {
+        "generic": "Paracetamol (Acetaminophen)",
+        "brands": ["Panadol", "Calpol"],
+        "typicalAdultUse": "500 mg to 1000 mg every 6–8 hours as needed (max 4,000 mg/day; lower if liver issues).",
+        "avoidIf": ["liver", "duplicate_paracetamol"],
+        "allergyGroup": "paracetamol"
+      },
+      {
+        "generic": "Ibuprofen (NSAID)",
+        "brands": ["Brufen"],
+        "typicalAdultUse": "200–400 mg after food if Paracetamol is not enough.",
+        "avoidIf": ["nsaid", "ulcer", "gastric", "acidity", "kidney", "hypertension", "blood pressure", "asthma", "elderly_65"],
+        "allergyGroup": "nsaid"
+      }
+    ],
+    "followUp": "How long has the headache lasted, and do you have any fever, neck stiffness, vision changes, or high blood pressure?",
+    "redFlags": "Seek urgent care if the headache came on suddenly like a thunderclap, follows a head injury, or comes with fever/stiff neck, confusion, or weakness."
+  },
+  {
+    "id": "migraine",
+    "title": "Migraine Relief",
+    "keywords": [
+      "migraine", "one side headache", "throbbing headache", "aura", "light sensitivity",
+      "آدھے سر کا درد", "aadhe sar ka dard", "माइग्रेन"
+    ],
+    "homeSteps": [
+      "Move into a dark, quiet room right away and avoid bright screens and strong smells.",
+      "Place a cold pack on your forehead or temples for 15 minutes and sip water steadily.",
+      "A small cup of plain tea/coffee early on can sometimes help mild attacks if you tolerate caffeine."
+    ],
+    "otcCandidates": [
+      {
+        "generic": "Paracetamol (Acetaminophen)",
+        "brands": ["Panadol", "Panadol Extra"],
+        "typicalAdultUse": "500–1000 mg taken early when pain starts.",
+        "avoidIf": ["liver", "duplicate_paracetamol"],
+        "allergyGroup": "paracetamol"
+      },
+      {
+        "generic": "Ibuprofen (NSAID)",
+        "brands": ["Brufen"],
+        "typicalAdultUse": "400 mg after food if no stomach, kidney, BP, or NSAID allergy concerns.",
+        "avoidIf": ["nsaid", "ulcer", "gastric", "acidity", "kidney", "hypertension", "elderly_65"],
+        "allergyGroup": "nsaid"
+      }
+    ],
+    "followUp": "Do you get nausea or light sensitivity with this, and how often do these episodes happen?",
+    "redFlags": "Go to Emergency if pain is sudden and severe, or includes slurred speech, weakness, or vision loss."
+  },
+  {
+    "id": "fever",
+    "title": "Fever & Body Heat Care",
+    "keywords": [
+      "fever", "bukhar", "bukhaar", "temperature", "chills", "shivering", "body hot",
+      "بخار", "تبه", "बुखार"
+    ],
+    "homeSteps": [
+      "Check and record your temperature, wear light breathable clothes, and rest.",
+      "Sip plenty of water, ORS (Nimkol), or clear soup to prevent dehydration.",
+      "Use a lukewarm damp cloth sponge on the forehead and arms (avoid ice-cold water or alcohol rubs)."
+    ],
+    "otcCandidates": [
+      {
+        "generic": "Paracetamol (Acetaminophen)",
+        "brands": ["Panadol", "Calpol"],
+        "typicalAdultUse": "500–1000 mg every 6–8 hours for adults (weight-based syrup for children; max 4 doses/24h).",
+        "avoidIf": ["liver", "duplicate_paracetamol"],
+        "allergyGroup": "paracetamol"
+      },
+      {
+        "generic": "Ibuprofen (NSAID)",
+        "brands": ["Brufen"],
+        "typicalAdultUse": "After food for persistent fever in adults without dengue suspicion, stomach ulcer, kidney, or BP risk.",
+        "avoidIf": ["nsaid", "dengue", "ulcer", "gastric", "kidney", "hypertension", "elderly_65"],
+        "allergyGroup": "nsaid"
+      }
+    ],
+    "followUp": "What is your temperature reading, how many days have you had fever, and do you have cough, body rash, or sore throat?",
+    "redFlags": "Seek urgent care if fever exceeds 103°F (39.5°C), lasts more than 3 days, or occurs with severe weakness, bleeding, stiff neck, or trouble breathing (in Pakistan, avoid NSAIDs/Aspirin if dengue is possible)."
+  },
+  {
+    "id": "acidity_gerd",
+    "title": "Acidity, Heartburn & Gastric Discomfort",
+    "keywords": [
+      "acidity", "acid", "heartburn", "gerd", "gas", "gastric", "stomach burn", "reflux", "indigestion",
+      "tezabiyat", "pait mein jalan", "seene mein jalan", "تیزابیت", "معدے میں جلن", "گیس", "एसिडिटी", "पेट में जलन"
+    ],
+    "homeSteps": [
+      "Sip cool water or a small glass of plain cold low-fat milk, and stay upright for at least 2–3 hours after eating.",
+      "Eat small, light meals (soft khichdi, oats, banana) and skip fried snacks, chilies, soda, and strong chai on an empty stomach.",
+      "Elevate your head slightly while sleeping if reflux bothers you at night."
+    ],
+    "otcCandidates": [
+      {
+        "generic": "Sodium Alginate / Antacid Suspension",
+        "brands": ["Gaviscon", "Mucaine"],
+        "typicalAdultUse": "1–2 teaspoons after meals and at bedtime for quick burning relief.",
+        "avoidIf": ["kidney"],
+        "allergyGroup": "antacid"
+      },
+      {
+        "generic": "Omeprazole (PPI)",
+        "brands": ["Risek", "Omega"],
+        "typicalAdultUse": "20 mg once daily 30 minutes before breakfast for short-term frequent acidity.",
+        "avoidIf": ["duplicate_omeprazole"],
+        "allergyGroup": "ppi"
+      }
+    ],
+    "followUp": "Does the burning happen right after meals or on an empty stomach, and are you taking any painkillers?",
+    "redFlags": "Go to Emergency immediately if chest pain feels heavy/crushing, spreads to your arm/jaw/back, or comes with sweating or shortness of breath."
+  },
+  {
+    "id": "cold_cough_flu",
+    "title": "Common Cold, Cough & Flu",
+    "keywords": [
+      "cold", "flu", "cough", "khansi", "zukam", "nazla", "runny nose", "blocked nose", "sneezing", "sore throat",
+      "زکام", "نزلہ", "کھانسی", "گلا خراب", "ٹوخې", "जुकाम", "खांसी", "गले में खराश"
+    ],
+    "homeSteps": [
+      "Drink warm fluids (ginger-lemon tea, yakhni/broth, warm water) and do warm steam inhalation for 5–10 minutes.",
+      "For sore throat, gargle with warm salt water (½ tsp salt in a glass of warm water) 2–3 times daily.",
+      "1 teaspoon of honey in warm water helps soothe cough in adults and children over 1 year old (never give honey to babies under 1 year).",
+      "Viral colds and flu do NOT need antibiotics — rest and hydration are key."
+    ],
+    "otcCandidates": [
+      {
+        "generic": "Paracetamol (Acetaminophen)",
+        "brands": ["Panadol"],
+        "typicalAdultUse": "For body aches, headache, or mild fever alongside cold.",
+        "avoidIf": ["liver", "duplicate_paracetamol"],
+        "allergyGroup": "paracetamol"
+      },
+      {
+        "generic": "Cetirizine (Antihistamine)",
+        "brands": ["Rigix", "Zyrtec"],
+        "typicalAdultUse": "10 mg once daily (preferably evening) for sneezing and runny nose.",
+        "avoidIf": ["duplicate_cetirizine"],
+        "allergyGroup": "antihistamine"
+      },
+      {
+        "generic": "Saline Nasal Spray / Drops",
+        "brands": ["Normal Saline Drops"],
+        "typicalAdultUse": "Safe for all ages to clear a blocked nose without blood pressure side effects.",
+        "avoidIf": [],
+        "allergyGroup": "saline"
+      }
+    ],
+    "followUp": "Is your cough dry or with phlegm, and do you have fever or shortness of breath?",
+    "redFlags": "Seek urgent care for trouble breathing, wheezing, chest pain, or high fever lasting over 3 days."
+  },
+  {
+    "id": "diarrhea_stomach_upset",
+    "title": "Loose Motions, Diarrhea & Stomach Upset",
+    "keywords": [
+      "diarrhea", "loose motion", "loose motions", "stomach upset", "upset stomach", "vomiting", "nausea", "food poisoning",
+      "pait kharab", "motion", "ulti", "دست", "پیٹ خراب", "قے", "اسهال", "दस्त", "उल्टी"
+    ],
+    "homeSteps": [
+      "Prioritize hydration immediately: take small frequent sips of ORS (Nimkol) after every loose stool.",
+      "Eat gentle binding foods: soft moong khichdi, plain homemade dahi (yogurt), ripe banana, toast, or boiled rice.",
+      "Avoid oily food, raw street salads, sugary juices, and spicy dishes until stools normalize."
+    ],
+    "otcCandidates": [
+      {
+        "generic": "Oral Rehydration Salts (ORS)",
+        "brands": ["Nimkol", "Pedialyte"],
+        "typicalAdultUse": "Dissolve 1 sachet in 1 liter clean boiled/filtered water and sip throughout the day.",
+        "avoidIf": [],
+        "allergyGroup": "ors"
+      },
+      {
+        "generic": "Probiotic Sachet / Zinc",
+        "brands": ["Enterogermina", "Enflor"],
+        "typicalAdultUse": "Helps restore healthy gut flora during mild watery diarrhea.",
+        "avoidIf": [],
+        "allergyGroup": "probiotic"
+      }
+    ],
+    "followUp": "How many episodes have you had today, and are you able to keep fluids down?",
+    "redFlags": "Seek urgent care if there is blood in stool, high fever, persistent vomiting, severe belly pain, or signs of dehydration (very dry mouth, dizziness, little/no urine)."
+  },
+  {
+    "id": "constipation",
+    "title": "Constipation & Slow Digestion",
+    "keywords": [
+      "constipation", "qabz", "kabz", "hard stool", "bowel", "قبض", "कब्ज़"
+    ],
+    "homeSteps": [
+      "Drink 8–10 glasses of water daily (start the morning with a glass of warm water).",
+      "Increase soluble fiber: 1–2 teaspoons of Ispaghol (psyllium husk) stirred in a full glass of water at bedtime, plus fresh guava, papaya, oats, and whole-wheat roti.",
+      "Take a 20–30 minute daily walk to stimulate natural gut movement."
+    ],
+    "otcCandidates": [
+      {
+        "generic": "Psyllium Husk (Ispaghol)",
+        "brands": ["Ispaghol Husk"],
+        "typicalAdultUse": "1–2 tsp in a full glass of water at night (space 2 hours away from other medicines).",
+        "avoidIf": [],
+        "allergyGroup": "fiber"
+      },
+      {
+        "generic": "Lactulose Syrup",
+        "brands": ["Duphalac"],
+        "typicalAdultUse": "Gentle osmotic syrup for short-term constipation; check with doctor if diabetic.",
+        "avoidIf": ["diabetes"],
+        "allergyGroup": "laxative"
+      }
+    ],
+    "followUp": "How many days has it been, and are you having any severe belly pain or nausea?",
+    "redFlags": "See a doctor promptly for severe abdominal pain, vomiting, blood in stool, or sudden bowel changes."
+  },
+  {
+    "id": "body_muscle_joint_pain",
+    "title": "Body Ache, Back Pain & Joint Stiffness",
+    "keywords": [
+      "body ache", "body pain", "back pain", "kamar dard", "joint pain", "knee pain", "muscle pain", "neck pain", "shoulder pain", "sprain",
+      "کمر درد", "جوڑوں کا درد", "جسم میں درد", "بदन दर्द", "कमर दर्द", "जोड़ों का दर्द"
+    ],
+    "homeSteps": [
+      "For a fresh sprain or swelling (first 48 hours), rest and apply an ice pack wrapped in cloth for 15 minutes.",
+      "For stiff muscles or dull back/neck ache, a warm compress or warm shower helps relax tight muscles.",
+      "Avoid heavy lifting and do gentle, pain-free stretches; keep posture upright while sitting."
+    ],
+    "otcCandidates": [
+      {
+        "generic": "Paracetamol (Acetaminophen)",
+        "brands": ["Panadol"],
+        "typicalAdultUse": "Gentlest first-line oral option for mild aches, especially for seniors or people with BP/stomach issues.",
+        "avoidIf": ["liver", "duplicate_paracetamol"],
+        "allergyGroup": "paracetamol"
+      },
+      {
+        "generic": "Topical Diclofenac / Menthol Gel",
+        "brands": ["Voltral Emulgel", "Wintogeno"],
+        "typicalAdultUse": "Apply thinly to intact skin on sore joints/muscles — much gentler on stomach and BP than oral NSAIDs.",
+        "avoidIf": ["nsaid"],
+        "allergyGroup": "nsaid"
+      },
+      {
+        "generic": "Ibuprofen (Oral NSAID)",
+        "brands": ["Brufen"],
+        "typicalAdultUse": "Short-term after food only if no stomach ulcer, kidney, hypertension, or NSAID allergy risks.",
+        "avoidIf": ["nsaid", "ulcer", "gastric", "acidity", "kidney", "hypertension", "elderly_65"],
+        "allergyGroup": "nsaid"
+      }
+    ],
+    "followUp": "Did the pain start after an injury or heavy work, and does it travel down your leg or arm?",
+    "redFlags": "Seek urgent care if pain follows a fall/accident, or causes leg numbness, weakness, or trouble walking."
+  },
+  {
+    "id": "allergy_skin_itch",
+    "title": "Seasonal Allergies, Sneezing & Mild Skin Itch",
+    "keywords": [
+      "allergy", "allergies", "pollen", "dust allergy", "itchy", "itching", "rash", "hives", "kharish",
+      "الرجی", "خارش", "एलर्जी", "खुजली"
+    ],
+    "homeSteps": [
+      "Rinse face/eyes with cool clean water and change clothes after dusty or pollen exposure.",
+      "For mild dry itchy skin, apply a cool damp compress and plain fragrance-free moisturizer or calamine lotion.",
+      "Avoid scratching and note any new soap, food, or medicine started recently."
+    ],
+    "otcCandidates": [
+      {
+        "generic": "Cetirizine or Loratadine (Antihistamine)",
+        "brands": ["Rigix", "Claritine"],
+        "typicalAdultUse": "10 mg once daily for sneezing, watery eyes, or mild hives.",
+        "avoidIf": ["duplicate_cetirizine"],
+        "allergyGroup": "antihistamine"
+      },
+      {
+        "generic": "Calamine Lotion",
+        "brands": ["Calamine"],
+        "typicalAdultUse": "Soothing topical lotion for mild bug bites or non-broken itchy rashes.",
+        "avoidIf": [],
+        "allergyGroup": "topical"
+      }
+    ],
+    "followUp": "Did this start after a new food, medicine, or outdoor dust exposure?",
+    "redFlags": "Go to Emergency immediately if there is lip, tongue, or throat swelling, wheezing, or dizziness."
+  },
+  {
+    "id": "blood_pressure_care",
+    "title": "Blood Pressure Management & Spikes",
+    "keywords": [
+      "blood pressure", "high bp", "low bp", "hypertension", "bp high", "bp low", "فشار خون", "بلڈ پریشر", "ब्लड प्रेशर"
+    ],
+    "homeSteps": [
+      "Sit quietly with feet flat and arm at heart level for 5 minutes, then take two readings 1 minute apart and log them in Hecwa.",
+      "Keep daily sodium low: skip achaar, papad, packaged snacks, and extra table salt; favor lemon, garlic, fresh greens, and daily walking.",
+      "Take prescribed BP medicines at the same time every day — never double up a missed dose without asking your doctor."
+    ],
+    "otcCandidates": [],
+    "followUp": "What is your exact BP reading right now, and did you take today's regular BP tablet?",
+    "redFlags": "Go to Emergency if BP is ≥180/120 mmHg or comes with chest pain, shortness of breath, severe headache, or vision/speech changes."
+  },
+  {
+    "id": "diabetes_sugar_care",
+    "title": "Blood Sugar & Diabetes Daily Care",
+    "keywords": [
+      "diabetes", "blood sugar", "high sugar", "low sugar", "glucose", "hba1c", "insulin", "hypoglycemia",
+      "شوگر", "ذیابیطس", "शुगर", "मधुमेह"
+    ],
+    "homeSteps": [
+      "If blood sugar is mildly high: drink plain water, take a gentle 15–20 minute walk after meals, and swap sugary chai/white bread for salad, daal, and whole-wheat roti.",
+      "If blood sugar drops low (<70 mg/dL with shakiness/sweating): follow the 15-15 rule — take 15g fast sugar (3 dates, ½ glass fruit juice, or 3 glucose tablets), then recheck after 15 minutes.",
+      "Log your readings in Hecwa so your trend stays tracked for your doctor."
+    ],
+    "otcCandidates": [],
+    "followUp": "Was this reading fasting or after a meal, and how are you feeling right now?",
+    "redFlags": "Go to Emergency if sugar is >300 mg/dL with vomiting, abdominal pain, or drowsiness, or if severe low sugar causes confusion or fainting."
+  },
+  {
+    "id": "sleep_insomnia",
+    "title": "Better Sleep & Insomnia Habits",
+    "keywords": [
+      "sleep", "insomnia", "can't sleep", "cannot sleep", "neend", "awake", "tired", "fatigue",
+      "نیند", "تھکاوٹ", "नींद", "थकान"
+    ],
+    "homeSteps": [
+      "Cut chai, coffee, and cola after 3:00 PM and keep dinner light at least 2 hours before bed.",
+      "Dim phone/TV screens 45–60 minutes before sleep and keep the bedroom cool and dark.",
+      "Try slow 4-7-8 breathing (inhale 4s, hold 7s, exhale 8s) or a warm caffeine-free drink like warm low-fat milk or chamomile tea.",
+      "Wake up at the same time every day to reset your sleep rhythm."
+    ],
+    "otcCandidates": [],
+    "followUp": "Do you have trouble falling asleep, waking up in the middle of the night, or snoring/daytime tiredness?",
+    "redFlags": "Discuss persistent insomnia (>3 weeks) or gasping/snoring during sleep with a doctor."
+  },
+  {
+    "id": "dizziness_weakness",
+    "title": "Dizziness, Lightheadedness & Weakness",
+    "keywords": [
+      "dizzy", "dizziness", "chakkar", "vertigo", "lightheaded", "weak", "weakness", "kamzori",
+      "چکر", "کمزوری", "चक्कर", "कमज़ोरी"
+    ],
+    "homeSteps": [
+      "Sit or lie down right away so you don't fall, and keep your eyes fixed on a steady point.",
+      "Sip water or ORS (Nimkol) slowly — dehydration, skipped meals, or standing up too quickly are common causes.",
+      "Check your blood pressure and blood sugar if you have a meter at home, especially if you take BP or diabetes medicines."
+    ],
+    "otcCandidates": [
+      {
+        "generic": "Oral Rehydration Salts (ORS)",
+        "brands": ["Nimkol"],
+        "typicalAdultUse": "Helpful if dizziness is linked to heat, sweating, or low fluid intake.",
+        "avoidIf": [],
+        "allergyGroup": "ors"
+      }
+    ],
+    "followUp": "Did the dizziness start when standing up, and have you checked your BP or eaten recently?",
+    "redFlags": "Go to Emergency if dizziness comes with chest pain, fainting, slurred speech, face droop, or one-sided weakness."
+  },
+  {
+    "id": "eye_strain",
+    "title": "Eye Strain & Dry Eyes",
+    "keywords": [
+      "eye strain", "eyes hurt", "dry eyes", "burning eyes", "screen eyes", "aankh", "آنکھ", "आँख"
+    ],
+    "homeSteps": [
+      "Follow the 20-20-20 rule: every 20 minutes look 20 feet away for 20 seconds and blink slowly.",
+      "Lower screen brightness to match room light and avoid staring at phones in complete darkness.",
+      "Rest your eyes with a clean cool damp cloth over closed eyelids for 5–10 minutes."
+    ],
+    "otcCandidates": [
+      {
+        "generic": "Carboxymethylcellulose Lubricating Eye Drops",
+        "brands": ["Refresh Tears", "Tears Naturale"],
+        "typicalAdultUse": "1 drop in each eye as needed for dryness or screen fatigue (avoid steroid/antibiotic drops without an eye doctor).",
+        "avoidIf": [],
+        "allergyGroup": "eye_lubricant"
+      }
+    ],
+    "followUp": "Is there any redness, discharge, or sudden blurred vision?",
+    "redFlags": "See an eye doctor urgently for sudden vision loss, severe eye pain, eye injury, or chemical splash."
+  },
+  {
+    "id": "stress_anxiety",
+    "title": "Stress, Tension & Calm Breathing",
+    "keywords": [
+      "stress", "anxiety", "anxious", "worried", "panic", "tension", "overwhelmed", "mental health",
+      "ٹینشن", "پریشانی", "तनाव", "चिंता"
+    ],
+    "homeSteps": [
+      "Try box breathing for 2 minutes: breathe in slowly for 4 seconds, hold 4 seconds, breathe out 4 seconds, hold 4 seconds.",
+      "Use the 5-4-3-2-1 grounding check (name 5 things you see, 4 you feel, 3 you hear) and sip cool water.",
+      "Reduce extra tea/coffee, take a 15-minute walk outdoors, and talk openly with someone you trust."
+    ],
+    "otcCandidates": [],
+    "followUp": "Has stress been affecting your sleep, appetite, or blood pressure lately?",
+    "redFlags": "If you ever feel unsafe or have thoughts of self-harm, reach out to a trusted person or go to the nearest hospital immediately."
+  },
+  {
+    "id": "anemia_low_hb",
+    "title": "Low Hemoglobin (Anemia) & Energy Nutrition",
+    "keywords": [
+      "anemia", "anaemia", "low hb", "hemoglobin", "iron", "khoon ki kami", "خون کی کمی", "एनीमिया"
+    ],
+    "homeSteps": [
+      "Pair iron-rich foods (palak/spinach, masoor/chana daal, dates, lean meat/chicken) with vitamin C (lemon juice, guava, tomato) to boost iron absorption.",
+      "Avoid drinking chai or coffee within 1 hour before or after iron-rich meals or iron tablets — tannins block iron absorption.",
+      "Ask your doctor for a CBC & Ferritin check before starting high-dose iron supplements."
+    ],
+    "otcCandidates": [],
+    "followUp": "Do you have a recent CBC/hemoglobin lab report we can review together?",
+    "redFlags": "Seek prompt medical care for severe breathlessness on mild effort, chest pain, or fainting."
+  },
+  {
+    "id": "healthy_diet_nutrition",
+    "title": "Personalized Nutrition, Hydration & Weight Wellness",
+    "keywords": [
+      "diet", "food", "foods", "fruit", "fruits", "eat", "nutrition", "healthy", "weight", "protein", "vitamin", "water", "khana", "phal",
+      "خوراک", "پھل", "کھانا", "आहार", "फल"
+    ],
+    "homeSteps": [
+      "Build a balanced Pakistani plate: half fresh salad/sabzi, a quarter protein (daal, beans, grilled fish/chicken, egg), and a quarter whole-wheat roti or brown rice.",
+      "Choose whole fruits (guava, apple with peel, pomegranate) over fruit juices, and drink 8 glasses of plain water daily.",
+      "Cook with 1–2 teaspoons of olive/canola oil instead of deep-frying or heavy vanaspati ghee."
+    ],
+    "otcCandidates": [],
+    "followUp": "Would you like me to generate or add specific foods straight to your Home Recommended Food list?",
+    "redFlags": ""
+  }
+]

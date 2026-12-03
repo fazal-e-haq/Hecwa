@@ -12,46 +12,44 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   material_ui: ^1.11.0
-  cupertino_icons: ^1.0.8
 
   # State Management & Routing
   flutter_riverpod: ^2.6.1
   go_router: ^14.8.1
 
-  # Firebase (Core, Auth, Firestore, Functions v2, Storage — latest AGP 9 / Built-in Kotlin ready)
+  # Firebase (Core, Auth, Firestore, Functions v2, AI Logic — latest AGP 9 / Built-in Kotlin ready)
   firebase_core: ^5.2.0
   firebase_auth: ^7.1.0
   cloud_firestore: ^7.2.0
   cloud_functions: ^7.1.0
-  firebase_storage: ^14.1.0
-  google_sign_in: ^7.1.1
+  firebase_ai: ^5.2.0
 
   # Local Offline Persistence (Android SQLite + Preferences)
   sqflite: ^2.4.2
   path: ^1.9.1
+  path_provider: ^2.1.6
   shared_preferences: ^2.5.3
 
-  # Media Capture, Cross-Platform Compression, Voice Playback & Links
+  # Media Capture, Audio, Links & Utilities
   image_picker: ^1.1.2
   file_picker: ^13.4.1
-  image: ^4.5.4
-  audioplayers: ^6.8.1
+  crypto: ^3.0.6
   url_launcher: ^6.3.1
-
-  # Typography, Icons, Connectivity & Utilities
-  google_fonts: ^6.2.1
   lucide_icons_flutter: ^4.0.5
   connectivity_plus: ^6.1.3
   intl: ^0.20.2
-  uuid: ^4.5.1
+
+  # Reminders, Location & Live Voice
   flutter_local_notifications: ^23.0.4
   timezone: ^0.11.2
   flutter_timezone: ^5.1.1
-  fl_chart: ^1.3.2
   speech_to_text: ^7.5.0
   geolocator: ^14.1.2
-  flutter_edge_ai: ^2.8.0
-  flutter_edge_ai_litertlm: ^1.22.1
+  camera: ^0.12.2
+  record: ^7.2.0
+  flutter_soloud: ^5.4.3
+  flutter_tts: ^4.2.5
+  web: ^1.1.2
 
 dev_dependencies:
   flutter_test:
@@ -67,3 +65,29 @@ flutter:
     - assets/demo_samples/
     - assets/illustrations/
     - assets/icons/
+    - assets/logos/social_logo/
+
+  fonts:
+    - family: IBMPlexSans
+      fonts:
+        - asset: assets/fonts/ibm_plex_sans/IBMPlexSans-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/ibm_plex_sans/IBMPlexSans-Italic.ttf
+          weight: 400
+          style: italic
+        - asset: assets/fonts/ibm_plex_sans/IBMPlexSans-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/ibm_plex_sans/IBMPlexSans-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/ibm_plex_sans/IBMPlexSans-Bold.ttf
+          weight: 700
+    - family: IBMPlexSansCondensed
+      fonts:
+        - asset: assets/fonts/ibm_plex_sans/IBMPlexSans_Condensed-SemiBold.ttf
+          weight: 600
+    - family: IBMPlexSansSemiCondensed
+      fonts:
+        - asset: assets/fonts/ibm_plex_sans/IBMPlexSans_SemiCondensed-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/ibm_plex_sans/IBMPlexSans_SemiCondensed-SemiBold.ttf
+          weight: 600

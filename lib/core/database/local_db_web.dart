@@ -27,6 +27,8 @@ class LocalDbWeb implements LocalDbRepository {
   final Map<String, DoseLogRecord> _doseLogs = {};
   final Map<String, VitalRecord> _vitals = {};
   final Map<String, ScanRecord> _scans = {};
+  final Map<String, HealthMemoryRecord> _memories = {};
+  final Map<String, LocalChatThreadRecord> _chatThreads = {};
   final List<MedicineCatalogItem> _medicines = [];
   final List<DrugInteractionPair> _interactions = [];
 
@@ -35,6 +37,8 @@ class LocalDbWeb implements LocalDbRepository {
   static const _doseLogsKey = 'hecwa_web_dose_logs';
   static const _vitalsKey = 'hecwa_web_vitals';
   static const _scansKey = 'hecwa_web_scans';
+  static const _memoriesKey = 'hecwa_web_memories';
+  static const _chatThreadsKey = 'hecwa_web_chat_threads';
 
   Future<String> _loadAsset(String path) {
     final loader = assetLoader;
@@ -106,6 +110,22 @@ class LocalDbWeb implements LocalDbRepository {
       for (final row in (jsonDecode(sRaw) as List).cast<Map<String, dynamic>>()) {
         final item = ScanRecord.fromSqliteMap(row);
         _scans[item.id] = item;
+      }
+    }
+
+    final memRaw = _prefs?.getString(_memoriesKey);
+    if (memRaw != null) {
+      for (final row in (jsonDecode(memRaw) as List).cast<Map<String, dynamic>>()) {
+        final item = HealthMemoryRecord.fromSqliteMap(row);
+        _memories[item.id] = item;
+      }
+    }
+
+    final ctRaw = _prefs?.getString(_chatThreadsKey);
+    if (ctRaw != null) {
+      for (final row in (jsonDecode(ctRaw) as List).cast<Map<String, dynamic>>()) {
+        final item = LocalChatThreadRecord.fromSqliteMap(row);
+        _chatThreads[item.id] = item;
       }
     }
   }
@@ -262,39 +282,6 @@ class LocalDbWeb implements LocalDbRepository {
   }
 
   @override
-  Future<List<MedicineCatalogItem>> findSameSaltAlternatives({
-    required String salt,
-    String? strength,
-    String? form,
-  }) async {
-    await init();
-    final cleanSalt = salt.trim().toLowerCase();
-    var matches = _medicines.where((m) {
-      if (m.salt.toLowerCase() != cleanSalt) return false;
-      if (strength != null &&
-          strength.isNotEmpty &&
-          m.strength.toLowerCase() != strength.trim().toLowerCase()) {
-        return false;
-      }
-      if (form != null &&
-          form.isNotEmpty &&
-          !m.form.toLowerCase().contains(form.trim().toLowerCase())) {
-        return false;
-      }
-      return true;
-    }).toList();
-
-    if (matches.isEmpty && (strength != null || form != null)) {
-      matches = _medicines
-          .where((m) => m.salt.toLowerCase() == cleanSalt)
-          .toList();
-    }
-
-    matches.sort((a, b) => a.officialPricePkr.compareTo(b.officialPricePkr));
-    return matches;
-  }
-
-  @override
   Future<List<MedicineCatalogItem>> searchMedicines(String query) async {
     await init();
     final q = query.trim().toLowerCase();
@@ -335,7 +322,74 @@ class LocalDbWeb implements LocalDbRepository {
         _medications.values.where((e) => !e.isSynced).length +
         _doseLogs.values.where((e) => !e.isSynced).length +
         _vitals.values.where((e) => !e.isSynced).length +
-        _scans.values.where((e) => !e.isSynced).length;
+        _scans.values.where((e) => !e.isSynced).length +
+        _memories.values.where((e) => !e.isSynced && e.userConfirmed).length;
+  }
+
+  Future<void> _persistMemories() async {
+    await _prefs?.setString(
+      _memoriesKey,
+      jsonEncode(_memories.values.map((e) => e.toSqliteMap()).toList()),
+    );
+  }
+
+  Future<void> _persistChatThreads() async {
+    await _prefs?.setString(
+      _chatThreadsKey,
+      jsonEncode(_chatThreads.values.map((e) => e.toSqliteMap()).toList()),
+    );
+  }
+
+  @override
+  Future<List<HealthMemoryRecord>> getHealthMemories(String profileId) async {
+    await init();
+    final list = _memories.values.where((m) => m.profileId == profileId).toList()
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    return list;
+  }
+
+  @override
+  Future<void> upsertHealthMemory(HealthMemoryRecord memory) async {
+    await init();
+    _memories[memory.id] = memory;
+    await _persistMemories();
+  }
+
+  @override
+  Future<void> deleteHealthMemory(String memoryId) async {
+    await init();
+    _memories.remove(memoryId);
+    await _persistMemories();
+  }
+
+  @override
+  Future<List<LocalChatThreadRecord>> getChatThreads(String profileId) async {
+    await init();
+    final list = _chatThreads.values.where((t) => t.profileId == profileId).toList()
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    return list.take(40).toList();
+  }
+
+  @override
+  Future<void> upsertChatThread(LocalChatThreadRecord thread) async {
+    await init();
+    _chatThreads[thread.id] = thread;
+    await _persistChatThreads();
+  }
+
+  @override
+  Future<void> deleteChatThread(String threadId) async {
+    await init();
+    _chatThreads.remove(threadId);
+    await _persistChatThreads();
+  }
+
+  @override
+  Future<List<HealthMemoryRecord>> getUnsyncedHealthMemories() async {
+    await init();
+    return _memories.values
+        .where((e) => !e.isSynced && e.userConfirmed)
+        .toList();
   }
 
   @override
@@ -402,6 +456,12 @@ class LocalDbWeb implements LocalDbRepository {
           _scans[id] = s.copyWith(isSynced: true);
           await _persistScans();
         }
+      case 'health_memories':
+        final mem = _memories[id];
+        if (mem != null) {
+          _memories[id] = mem.copyWith(isSynced: true);
+          await _persistMemories();
+        }
     }
   }
 
@@ -412,10 +472,14 @@ class LocalDbWeb implements LocalDbRepository {
     _doseLogs.clear();
     _vitals.clear();
     _scans.clear();
+    _memories.clear();
+    _chatThreads.clear();
     await _prefs?.remove(_profilesKey);
     await _prefs?.remove(_medsKey);
     await _prefs?.remove(_doseLogsKey);
     await _prefs?.remove(_vitalsKey);
     await _prefs?.remove(_scansKey);
+    await _prefs?.remove(_memoriesKey);
+    await _prefs?.remove(_chatThreadsKey);
   }
 }

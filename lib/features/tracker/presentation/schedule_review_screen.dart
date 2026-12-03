@@ -1,15 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:uuid/uuid.dart';
+
 import '../../../core/ai/cloud_agent_service.dart';
 import '../../../core/ai/scan_analysis_models.dart';
 import '../../../core/models/hecwa_models.dart';
+import '../../../core/responsive/responsive_layout.dart';
+import '../../../core/services/reminder_time.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/theme/hecwa_colors.dart';
-import '../../../core/widgets/hecwa_common_widgets.dart';
+import '../../../core/utils/hecwa_id.dart';
+import '../../../core/widgets/app_widgets.dart';
+import '../../../core/widgets/reminder_time_picker.dart';
 
 /// Screen 5 — Clean Human-in-the-Loop Schedule Review & Confirm Screen (Tool 5 Gate).
 /// Nothing writes to SQLite, Firestore, or Android AlarmManager until the user
@@ -71,7 +77,7 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
       hour: int.tryParse(parts[0]) ?? 8,
       minute: parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0,
     );
-    final picked = await showTimePicker(context: context, initialTime: initial);
+    final picked = await pickReminderTime(context: context, initialTime: initial);
     if (picked != null) {
       final hh = picked.hour.toString().padLeft(2, '0');
       final mm = picked.minute.toString().padLeft(2, '0');
@@ -85,13 +91,12 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
 
     final selected = _drafts.where((d) => d.included).toList();
     if (selected.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Select at least one medicine to confirm.')),
-      );
+      AppSnackBar.warning(context, 'Select at least one medicine to confirm.');
       return;
     }
 
     setState(() => _saving = true);
+    final container = ProviderScope.containerOf(context, listen: false);
     try {
       // Request Android 13+ notification & exact alarm permissions right when user confirms.
       await ref.read(notificationServiceProvider).requestPermissionsIfNeeded();
@@ -99,9 +104,10 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
       final now = DateTime.now().millisecondsSinceEpoch;
       final sync = ref.read(syncServiceProvider);
 
+      String? firstId;
       for (final item in selected) {
         final med = MedicationRecord(
-          id: 'med_${const Uuid().v4().substring(0, 8)}',
+          id: HecwaId.prefixed('med'),
           profileId: profile.id,
           brand: item.brand,
           salt: item.salt,
@@ -117,6 +123,7 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
           estimatedPkrSavings: item.estimatedPkrSavings,
           updatedAt: now,
         );
+        firstId ??= med.id;
         await sync.saveMedication(
           med,
           profileName: profile.name,
@@ -128,16 +135,36 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
       ref.invalidate(totalEstimatedPkrSavingsProvider);
       ref.invalidate(unsyncedCountProvider);
 
+      // Refresh personalized food & fruit guide in background so newly added
+      // medicines (e.g. statins, metformin, antibiotics) refine food-drug notes.
+      final cloud = ref.read(cloudAgentServiceProvider);
+      final langCode = ref.read(appSettingsProvider).language.code;
+      final isOnline = ref.read(connectivityOnlineProvider).valueOrNull ?? true;
+      final latestScan = ref.read(latestScanResultProvider);
+      unawaited(() async {
+        try {
+          await cloud.refreshDietGuide(
+            profile: profile,
+            languageCode: langCode,
+            latestScan: latestScan,
+            isOnline: isOnline,
+          );
+          container.invalidate(familyProfilesProvider);
+        } catch (_) {}
+      }());
+
       if (mounted) {
-        final isAndroid =
-            ref.read(notificationServiceProvider).isSupportedPlatform;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              isAndroid
-                  ? 'Confirmed ${selected.length} schedules & armed exact Android dose alarms.'
-                  : 'Confirmed ${selected.length} schedules — synced in real time to your devices.',
-            ),
+        final router = GoRouter.of(context);
+        AppSnackBar.show(
+          context,
+          'Medicine schedule saved.',
+          tone: AppSnackBarTone.success,
+          actionLabel: 'Practice',
+          onAction: () => router.push(
+            Uri(
+              path: '/assistant/teach-back',
+              queryParameters: {'medicine': firstId!, 'profile': profile.id},
+            ).toString(),
           ),
         );
         context.go('/tracker');
@@ -149,53 +176,40 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = ref.watch(l10nProvider);
     final colors = context.colors;
     final tokens = context.hecwaColors;
 
-    return Scaffold(
-      backgroundColor: tokens.canvas,
-      appBar: AppBar(title: const Text('Review Schedule')),
-      bottomNavigationBar: _drafts.isEmpty
+    return HecwaResponsiveLayout(
+      title: 'Review Schedule',
+      showNavigation: false,
+      scrollable: _drafts.isNotEmpty,
+      bottomBar: _drafts.isEmpty
           ? null
-          : SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(22, 8, 22, 16),
-                child: FilledButton(
-                  onPressed: _saving ? null : _confirmAndSave,
-                  child: _saving
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Text('Confirm & Set Reminders'),
-                ),
-              ),
+          : AppButton.primary(
+              onPressed: _saving ? null : _confirmAndSave,
+              isLoading: _saving,
+              label: 'Confirm & Set Reminders',
+              expand: true,
             ),
       body: _drafts.isEmpty
           ? Center(
-              child: FilledButton(
+              child: AppButton.primary(
                 onPressed: () => context.go('/scan'),
-                child: const Text('Scan a Parchi'),
+                label: 'Scan a report',
               ),
             )
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(22, 8, 22, 32),
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
+                const AppText(
                   'Uncheck any flagged medicine or tap times, duration, and stock below. Nothing saves until you tap Confirm.',
-                  style: context.textStyles.bodyMedium,
+                  variant: AppTextVariant.bodyMedium,
                 ),
                 const SizedBox(height: 18),
                 ..._drafts.map((draft) {
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 12),
-                    child: HecwaSurface(
+                    child: AppCard(
                       radius: 22,
                       padding: const EdgeInsets.all(16),
                       child: Column(
@@ -209,25 +223,24 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
                                   borderRadius: BorderRadius.circular(6),
                                 ),
                                 value: draft.included,
-                                onChanged: (v) => setState(
-                                  () => draft.included = v ?? true,
-                                ),
+                                onChanged: (v) =>
+                                    setState(() => draft.included = v ?? true),
                               ),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
+                                    AppText(
                                       '${draft.brand} ${draft.strength}',
+                                      variant: AppTextVariant.titleMedium,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: context.textStyles.titleMedium,
                                     ),
-                                    Text(
+                                    AppText(
                                       '${draft.salt} · ${draft.doseCode} · ${draft.form}',
+                                      variant: AppTextVariant.bodyMedium,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: context.textStyles.bodyMedium,
                                     ),
                                   ],
                                 ),
@@ -243,8 +256,10 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
                                 runSpacing: 8,
                                 children: [
                                   ...draft.times.asMap().entries.map((e) {
-                                    final period = NotificationScheduleCalculator
-                                        .periodLabelForTime(e.value);
+                                    final period =
+                                        NotificationScheduleCalculator.periodLabelForTime(
+                                          e.value,
+                                        );
                                     return BouncyTap(
                                       onTap: () => _pickTime(draft, e.key),
                                       child: Container(
@@ -267,14 +282,11 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
                                               color: colors.primary,
                                             ),
                                             const SizedBox(width: 6),
-                                            Text(
-                                              '${e.value} · $period',
-                                              style: context
-                                                  .textStyles
-                                                  .labelMedium
-                                                  ?.copyWith(
-                                                    color: colors.primary,
-                                                  ),
+                                            AppText(
+                                              '${formatDoseTime(e.value)} · $period',
+                                              variant:
+                                                  AppTextVariant.labelMedium,
+                                              color: colors.primary,
                                             ),
                                           ],
                                         ),
@@ -299,11 +311,11 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
                                           999,
                                         ),
                                       ),
-                                      child: Text(
+                                      child: AppText(
                                         draft.withFood == 'before_food'
                                             ? 'Before Meal'
                                             : 'After Meal',
-                                        style: context.textStyles.labelMedium,
+                                        variant: AppTextVariant.labelMedium,
                                       ),
                                     ),
                                   ),
@@ -350,8 +362,6 @@ class _ScheduleReviewScreenState extends ConsumerState<ScheduleReviewScreen> {
                     ),
                   );
                 }),
-                const SizedBox(height: 10),
-                SubtleDisclaimerText(text: l10n.t('disclaimer')),
               ],
             ),
     );
@@ -383,7 +393,7 @@ class _InlineStepper extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(label, style: context.textStyles.labelSmall),
+          AppText(label, variant: AppTextVariant.labelSmall),
           const SizedBox(width: 8),
           InkWell(
             onTap: onDecrement,
@@ -399,11 +409,10 @@ class _InlineStepper extends StatelessWidget {
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Text(
+            child: AppText(
               '$value',
-              style: context.textStyles.labelLarge?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
+              variant: AppTextVariant.labelLarge,
+              fontWeight: FontWeight.w700,
             ),
           ),
           InkWell(

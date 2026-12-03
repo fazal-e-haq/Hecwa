@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Terms of Service — Hecwa</title>
+  <meta name="description" content="Terms of Service for Hecwa (Health care with AI) — multilingual family health assistant for prescriptions, lab reports, and medicine schedules.">
+  <meta name="theme-color" content="#137F6E">
+  <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #F5F7F6;
+      --surface: #FFFFFF;
+      --surface-soft: #EEF4F2;
+      --border: #DCE5E2;
+      --text: #0F172A;
+      --text-secondary: #485D58;
+      --text-muted: #667C76;
+      --primary: #137F6E;
+      --primary-strong: #0E6557;
+      --primary-soft: rgba(19, 127, 110, 0.10);
+      --warn-bg: #FFF7EB;
+      --warn-border: #F2D3A0;
+      --warn-text: #7A4B06;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0B1114;
+        --surface: #121B1F;
+        --surface-soft: #172328;
+        --border: #23333A;
+        --text: #EDF4F2;
+        --text-secondary: #B2C4BF;
+        --text-muted: #849B95;
+        --primary: #2BB69F;
+        --primary-strong: #45CBB5;
+        --primary-soft: rgba(43, 182, 159, 0.14);
+        --warn-bg: rgba(245, 166, 35, 0.12);
+        --warn-border: rgba(245, 166, 35, 0.30);
+        --warn-text: #F7C97E;
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      line-height: 1.68;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: color-mix(in srgb, var(--surface) 88%, transparent);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .header-inner {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--text);
+      font-weight: 700;
+      font-size: 1.05rem;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-badge {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: var(--primary);
+      color: #FFFFFF;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 0.95rem;
+    }
+
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    nav a {
+      text-decoration: none;
+      color: var(--text-secondary);
+      font-size: 0.9rem;
+      font-weight: 500;
+      padding: 6px 12px;
+      border-radius: 999px;
+      transition: background-color 0.16s ease, color 0.16s ease;
+    }
+
+    nav a:hover {
+      background: var(--surface-soft);
+      color: var(--text);
+    }
+
+    nav a.active {
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-weight: 600;
+    }
+
+    main {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 36px 20px 72px;
+    }
+
+    .hero {
+      margin-bottom: 28px;
+    }
+
+    .eyebrow {
+      display: inline-block;
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--primary);
+      margin-bottom: 8px;
+    }
+
+    h1 {
+      margin: 0 0 10px;
+      font-size: clamp(1.8rem, 4vw, 2.45rem);
+      line-height: 1.18;
+      letter-spacing: -0.03em;
+    }
+
+    .meta {
+      margin: 0;
+      color: var(--text-muted);
+      font-size: 0.92rem;
+    }
+
+    .callout {
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: var(--warn-text);
+      border-radius: 14px;
+      padding: 16px 18px;
+      margin: 24px 0 28px;
+      font-size: 0.95rem;
+    }
+
+    .callout strong {
+      display: block;
+      margin-bottom: 4px;
+    }
+
+    .doc-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: clamp(20px, 4vw, 34px);
+    }
+
+    section + section {
+      margin-top: 28px;
+      padding-top: 24px;
+      border-top: 1px solid var(--border);
+    }
+
+    h2 {
+      margin: 0 0 10px;
+      font-size: 1.18rem;
+      letter-spacing: -0.015em;
+      color: var(--text);
+    }
+
+    p {
+      margin: 0 0 12px;
+      color: var(--text-secondary);
+    }
+
+    p:last-child {
+      margin-bottom: 0;
+    }
+
+    ul {
+      margin: 8px 0 0;
+      padding-left: 20px;
+      color: var(--text-secondary);
+    }
+
+    li {
+      margin-bottom: 8px;
+    }
+
+    li:last-child {
+      margin-bottom: 0;
+    }
+
+    a.inline-link {
+      color: var(--primary);
+      font-weight: 500;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    a.inline-link:hover {
+      color: var(--primary-strong);
+    }
+
+    footer {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 0 20px 44px;
+      color: var(--text-muted);
+      font-size: 0.88rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .footer-links {
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .footer-links a {
+      color: var(--text-secondary);
+      text-decoration: none;
+    }
+
+    .footer-links a:hover {
+      color: var(--primary);
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <a class="brand" href="/">
+        <span class="brand-badge" aria-hidden="true">H</span>
+        <span>Hecwa</span>
+      </a>
+      <nav aria-label="Legal navigation">
+        <a class="active" href="/terms-of-service">Terms of Service</a>
+        <a href="/privacy-policy">Privacy Policy</a>
+        <a href="/">Open App</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero">
+      <span class="eyebrow">Hecwa · Health care with AI</span>
+      <h1>Terms of Service</h1>
+      <p class="meta">Effective Date: April 2026 · Last Updated: April 2026</p>
+    </div>
+
+    <div class="callout" role="note">
+      <strong>Important Clinical Guidance Notice</strong>
+      Hecwa is an educational and organizational health assistant. It does not provide medical diagnosis, prescribe medicines, or replace a qualified doctor, pharmacist, or hospital care. Always confirm prescriptions, dosage changes, lab interpretations, and symptom decisions with a licensed healthcare professional.
+    </div>
+
+    <article class="doc-card">
+      <section id="acceptance">
+        <h2>1. Acceptance of These Terms</h2>
+        <p>
+          By creating an account, accessing, or using the Hecwa mobile or web application ("Hecwa", "we", "our", or "the Service"), you agree to be bound by these Terms of Service and our <a class="inline-link" href="/privacy-policy">Privacy Policy</a>. If you do not agree to these Terms, please do not use the Service.
+        </p>
+      </section>
+
+      <section id="scope">
+        <h2>2. What Hecwa Provides</h2>
+        <p>
+          Hecwa helps individuals and families organize health information and understand medical documents in multiple languages (including English, Urdu, Pashto, Hindi, and Roman Urdu). Features include:
+        </p>
+        <ul>
+          <li>AI-assisted explanations of scanned prescriptions and laboratory reports.</li>
+          <li>Duplicate active-ingredient ("same-salt") awareness, allergy reminders, and reference price comparisons.</li>
+          <li>Daily medicine schedule tracking, vitals logging, and general diet guidance alongside doctor-prescribed care.</li>
+          <li>Conversational health guidance via Cloud AI and optional on-device offline AI models on supported Android devices.</li>
+        </ul>
+      </section>
+
+      <section id="medical-disclaimer">
+        <h2>3. No Medical Advice or Emergency Service</h2>
+        <p>
+          All content, translations, OCR extractions, safety notices, diet tips, and AI responses generated by Hecwa are strictly for informational and educational support.
+        </p>
+        <ul>
+          <li><strong>No Diagnosis or Prescription:</strong> Hecwa never diagnoses diseases, prescribes medications, or directs you to start, stop, or alter a prescribed treatment.</li>
+          <li><strong>OCR &amp; AI Limitations:</strong> Handwritten prescriptions, image glare, or automated language processing can occasionally misread text or dosages. Always verify every medicine name, strength, and dose against the original prescription and your pharmacist's instructions.</li>
+          <li><strong>Urgent Symptoms:</strong> Hecwa is not an emergency response service. If you or a family member experience severe or rapidly worsening symptoms (such as chest pain, trouble breathing, fainting, or uncontrolled bleeding), seek immediate in-person medical care at the nearest clinic or hospital.</li>
+        </ul>
+      </section>
+
+      <section id="accounts">
+        <h2>4. Accounts and Family Profiles</h2>
+        <p>
+          To sync records across devices, you may register using an email address and password or Google Sign-In. You are responsible for maintaining the confidentiality of your login credentials and for all activity under your account.
+        </p>
+        <p>
+          When you add health profiles for family members (such as parents, children, or dependents), you confirm that you have their permission—or legal authority as a caregiver or parent—to record and manage their health information in your private family vault.
+        </p>
+      </section>
+
+      <section id="acceptable-use">
+        <h2>5. Acceptable Use</h2>
+        <p>You agree not to misuse the Service. Specifically, you will not:</p>
+        <ul>
+          <li>Attempt to gain unauthorized access to another user's health vault, accounts, or Hecwa infrastructure.</li>
+          <li>Upload malicious code, abuse automated requests, or interfere with the stability or security of the Service.</li>
+          <li>Use Hecwa to represent AI-generated output as certified clinical advice or licensed medical documentation.</li>
+          <li>Use the Service in violation of applicable local or international laws.</li>
+        </ul>
+      </section>
+
+      <section id="ai-and-offline">
+        <h2>6. Cloud AI, Offline Models, and Third-Party Services</h2>
+        <p>
+          Cloud-powered features rely on secure internet connectivity and Google Cloud / Firebase services. Optional offline AI models on Android are downloaded directly to your device and require compatible hardware and storage; availability and performance may vary by device.
+        </p>
+        <p>
+          Reference medicine pricing or clinic search links are provided for convenience only. Actual pharmacy prices, stock availability, and clinic hours may differ.
+        </p>
+      </section>
+
+      <section id="ip">
+        <h2>7. Intellectual Property and Your Data</h2>
+        <p>
+          You retain ownership of the prescriptions, lab reports, vitals, and family notes you upload or enter into Hecwa. You grant us a limited license solely to store, process, and display that data back to you to operate and improve the features you request.
+        </p>
+        <p>
+          The Hecwa name, logo, software, design system, and original content remain the intellectual property of Hecwa and its contributors.
+        </p>
+      </section>
+
+      <section id="termination">
+        <h2>8. Suspension and Account Deletion</h2>
+        <p>
+          You may stop using Hecwa at any time, clear local data by signing out, or request full deletion of your account and cloud health records by contacting us at <a class="inline-link" href="mailto:fazalehaq37405@gmail.com">fazalehaq37405@gmail.com</a>. We may suspend or terminate access if an account violates these Terms or poses a security risk.
+        </p>
+      </section>
+
+      <section id="liability">
+        <h2>9. Disclaimer of Warranties &amp; Limitation of Liability</h2>
+        <p>
+          Hecwa is provided on an "as is" and "as available" basis without warranties of any kind, whether express or implied, including accuracy, reliability, or fitness for a particular medical purpose. To the fullest extent permitted by law, Hecwa and its developers shall not be liable for any indirect, incidental, special, consequential, or health-related damages arising from your reliance on information provided by the Service.
+        </p>
+      </section>
+
+      <section id="changes">
+        <h2>10. Changes to These Terms</h2>
+        <p>
+          We may update these Terms from time to time as Hecwa evolves. When we make material updates, we will update the "Last Updated" date on this page. Continued use of Hecwa after updates take effect constitutes acceptance of the revised Terms.
+        </p>
+      </section>
+
+      <section id="contact">
+        <h2>11. Contact Us</h2>
+        <p>
+          If you have questions about these Terms of Service, please contact the Hecwa team at <a class="inline-link" href="mailto:fazalehaq37405@gmail.com">fazalehaq37405@gmail.com</a>.
+        </p>
+      </section>
+    </article>
+  </main>
+
+  <footer>
+    <span>© 2026 Hecwa — Health care with AI</span>
+    <div class="footer-links">
+      <a href="/terms-of-service">Terms of Service</a>
+      <a href="/privacy-policy">Privacy Policy</a>
+      <a href="mailto:fazalehaq37405@gmail.com">Contact</a>
+    </div>
+  </footer>
+</body>
+</html>

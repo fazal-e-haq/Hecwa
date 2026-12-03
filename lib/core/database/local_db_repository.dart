@@ -31,12 +31,17 @@ abstract class LocalDbRepository {
   Future<void> upsertScan(ScanRecord scan);
   Future<void> deleteScan(String scanId);
 
+  // Intelligent Health Memories (offline-first + synced when online)
+  Future<List<HealthMemoryRecord>> getHealthMemories(String profileId);
+  Future<void> upsertHealthMemory(HealthMemoryRecord memory);
+  Future<void> deleteHealthMemory(String memoryId);
+
+  // Local Chat Thread Titles (SQLite drawer index; messages sync online)
+  Future<List<LocalChatThreadRecord>> getChatThreads(String profileId);
+  Future<void> upsertChatThread(LocalChatThreadRecord thread);
+  Future<void> deleteChatThread(String threadId);
+
   // Seeded Pakistani clinical datasets (works 100% offline)
-  Future<List<MedicineCatalogItem>> findSameSaltAlternatives({
-    required String salt,
-    String? strength,
-    String? form,
-  });
   Future<List<MedicineCatalogItem>> searchMedicines(String query);
   Future<List<DrugInteractionPair>> getAllInteractions();
   Future<int> getMedicineCount();
@@ -49,6 +54,7 @@ abstract class LocalDbRepository {
   Future<List<DoseLogRecord>> getUnsyncedDoseLogs();
   Future<List<VitalRecord>> getUnsyncedVitals();
   Future<List<ScanRecord>> getUnsyncedScans();
+  Future<List<HealthMemoryRecord>> getUnsyncedHealthMemories();
   Future<void> markRecordSynced(String table, String id);
 
   // Sign-out cleanup (preserves seeded medicines & interactions)

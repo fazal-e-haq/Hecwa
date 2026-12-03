@@ -11,6 +11,7 @@ import {
   type MedInput,
 } from "./clinicalEngine";
 import { pcmToWavBuffer } from "./wavHelper";
+import { resolveFoodPhotoUrl } from "./foodPhotoResolver";
 
 initializeApp();
 const db = getFirestore();
@@ -33,8 +34,17 @@ const GEMINI_AGENT_FALLBACK = "gemini-3.5-flash";
 const GEMINI_TTS_MODEL = "gemini-3.8-flash-tts";
 const GEMINI_TTS_FALLBACK = "gemini-3.8-flash-lite-tts";
 
-const CLINICAL_DISCLAIMER =
-  "This information is for guidance only — always consult a qualified doctor or pharmacist.";
+const MAX_TTS_CHARS = 1200;
+const MAX_CHAT_CHARS = 2000;
+const MAX_HISTORY_ITEMS = 6;
+const MAX_HISTORY_ITEM_CHARS = 1000;
+const SUPPORTED_LANGUAGE_CODES = new Set(["en", "ur", "ps", "hi", "ur-Latn"]);
+
+function supportedLanguage(value: unknown, fallback = "en"): string {
+  return typeof value === "string" && SUPPORTED_LANGUAGE_CODES.has(value)
+    ? value
+    : fallback;
+}
 
 function getVertexClient(): GoogleGenAI {
   return new GoogleGenAI({
@@ -746,7 +756,7 @@ After calling all necessary tools, respond ONLY with a single valid JSON object 
       draftSchedule: finalDraftSchedule,
       totalPotentialSavingsPkr,
       trace,
-      disclaimer: CLINICAL_DISCLAIMER,
+      disclaimer: "",
     };
   }
 );
@@ -779,8 +789,14 @@ export const synthesizeSpeech = onCall(
       throw new HttpsError("invalid-argument", "text is required for speech synthesis.");
     }
 
-    const safeText = rawText.slice(0, 2400);
-    const langCode = body.language || "en";
+    if (rawText.length > MAX_TTS_CHARS) {
+      throw new HttpsError(
+        "invalid-argument",
+        `text must be at most ${MAX_TTS_CHARS} characters.`
+      );
+    }
+    const safeText = rawText;
+    const langCode = supportedLanguage(body.language);
     const locale = ttsLocale(langCode);
     const voiceName = body.voiceName || "Kore";
     const prompt = `Read the following medical guidance calmly, slowly, and warmly for a family member in ${languageName(langCode)}: ${safeText}`;
@@ -976,14 +992,141 @@ export const findNearbyCare = onCall(
   }
 );
 
+interface DietFoodItemPayload {
+  id: string;
+  name: string;
+  tagline: string;
+  portion: string;
+  howToServe: string;
+  bestTime: string;
+  whyRecommended: string;
+  medicineNote: string;
+  cautions: string[];
+  imageQuery?: string;
+  imageUrl?: string;
+  cardColor?: string;
+}
+
+interface LatestScanContextPayload {
+  scanId?: string;
+  documentType?: string;
+  clinicOrLabName?: string;
+  summaryEn?: string;
+  medicines?: Array<{ brand?: string; salt?: string; strength?: string; foodTiming?: string }>;
+  labTests?: Array<{ testName?: string; patientValue?: string; referenceRange?: string; status?: string }>;
+}
+
+interface VitalContextPayload {
+  type: string;
+  value: number;
+  secondaryValue?: number | null;
+  unit?: string;
+}
+
+function sanitizeDietItems(
+  rawList: unknown,
+  categoryKey: string,
+  isLimit: boolean
+): DietFoodItemPayload[] {
+  if (!Array.isArray(rawList)) return [];
+  const items: DietFoodItemPayload[] = [];
+  for (let i = 0; i < Math.min(rawList.length, 6); i++) {
+    const entry = rawList[i];
+    if (!entry) continue;
+    if (typeof entry === "string") {
+      const clean = entry.trim();
+      if (!clean) continue;
+      items.push({
+        id: `${categoryKey}_${i}`,
+        name: clean,
+        tagline: isLimit
+          ? "Limit intake to support your health targets"
+          : "Practical everyday Pakistani home option",
+        portion: isLimit
+          ? "Keep minimal or avoid daily intake"
+          : "1 standard home serving",
+        howToServe: isLimit
+          ? "Swap with a low-salt, low-sugar home-cooked alternative."
+          : "Prepare fresh at home with minimal oil and salt.",
+        bestTime: isLimit
+          ? "Best avoided, especially late at night"
+          : "With balanced daytime meals",
+        whyRecommended: clean,
+        medicineNote: "Confirm major diet adjustments with your doctor or pharmacist.",
+        cautions: [],
+      });
+      continue;
+    }
+    if (typeof entry === "object") {
+      const obj = entry as Record<string, unknown>;
+      const name = String(obj.name ?? obj.title ?? "").trim();
+      if (!name) continue;
+      const cautions = Array.isArray(obj.cautions)
+        ? obj.cautions
+            .map((c) => String(c ?? "").trim())
+            .filter((c) => c.length > 0)
+            .slice(0, 4)
+        : [];
+      const imageQuery = String(obj.imageQuery ?? obj.photoQuery ?? "").trim();
+      const imageUrl = String(obj.imageUrl ?? "").trim();
+      const rawCardColor = String(obj.cardColor ?? obj.cardColorHex ?? "").trim();
+      const cardColor = /^#[0-9A-Fa-f]{6}$/.test(rawCardColor)
+        ? rawCardColor.toUpperCase()
+        : "";
+      items.push({
+        id: String(obj.id ?? `${categoryKey}_${i}`).trim() || `${categoryKey}_${i}`,
+        name,
+        tagline: String(obj.tagline ?? obj.summary ?? "").trim(),
+        portion: String(obj.portion ?? obj.howMuch ?? "").trim(),
+        howToServe: String(obj.howToServe ?? obj.preparation ?? obj.swap ?? "").trim(),
+        bestTime: String(obj.bestTime ?? obj.timing ?? "").trim(),
+        whyRecommended: String(obj.whyRecommended ?? obj.reason ?? "").trim(),
+        medicineNote: String(obj.medicineNote ?? "").trim(),
+        cautions,
+        ...(imageQuery ? { imageQuery } : {}),
+        ...(imageUrl.startsWith("https://") ? { imageUrl } : {}),
+        ...(cardColor ? { cardColor } : {}),
+      });
+    }
+  }
+  return items;
+}
+
+async function enrichDietItemsWithPhotos(
+  items: DietFoodItemPayload[]
+): Promise<DietFoodItemPayload[]> {
+  return Promise.all(
+    items.map(async (item) => {
+      if (item.imageUrl && item.imageUrl.startsWith("https://")) {
+        return item;
+      }
+      const query = (item.imageQuery || item.name).trim();
+      if (!query) return item;
+      try {
+        const resolved = await resolveFoodPhotoUrl(db, query);
+        if (resolved?.imageUrl) {
+          return { ...item, imageUrl: resolved.imageUrl };
+        }
+      } catch (err) {
+        console.warn(`Food photo resolve failed for "${query}":`, err);
+      }
+      return item;
+    })
+  );
+}
+
 /**
  * Function 4: `generateDietGuide`
- * Generates & caches a localized 4-category Pakistani household daily diet guide
- * (Cooked Food, Fruits, Vegetables, Limit / Avoid) directly onto Firestore.
+ * Generates & caches a richly structured 4-category Pakistani household daily
+ * food & fruit guide (Cooked Food, Fruits, Vegetables, Limit / Avoid) incorporating
+ * the patient's profile, active medicines, recent vitals, and latest scanned
+ * prescriptions/lab reports. Every item includes exact portion ("how much"),
+ * preparation/serving instructions ("how to serve"), timing, clinical rationale,
+ * and food-drug safety notes.
  */
 export const generateDietGuide = onCall(
   {
-    timeoutSeconds: 60,
+    timeoutSeconds: 90,
     memory: "512MiB",
     cors: true,
   },
@@ -997,6 +1140,8 @@ export const generateDietGuide = onCall(
       profileId?: string;
       language?: string;
       fallbackProfileContext?: Partial<ProfileContextPayload>;
+      latestScanContext?: LatestScanContextPayload;
+      recentVitals?: VitalContextPayload[];
     };
 
     const profileId = body.profileId || "profile_ammi";
@@ -1005,51 +1150,176 @@ export const generateDietGuide = onCall(
       profileId,
       body.fallbackProfileContext
     );
-    const language = body.language || profileCtx.preferredLanguage || "en";
+    const language = supportedLanguage(
+      body.language,
+      supportedLanguage(profileCtx.preferredLanguage)
+    );
+
+    // Pull recent scans & recent vitals from Firestore (merged with any client-passed latest scan)
+    let recentScansSummary: string[] = [];
+    let recentVitalsList: VitalContextPayload[] = Array.isArray(body.recentVitals)
+      ? body.recentVitals.slice(0, 8)
+      : [];
+
+    try {
+      const profileRef = db
+        .collection("users")
+        .doc(uid)
+        .collection("profiles")
+        .doc(profileId);
+      const [scansSnap, vitalsSnap] = await Promise.all([
+        profileRef.collection("scans").orderBy("createdAt", "desc").limit(3).get(),
+        profileRef.collection("vitals").orderBy("takenAt", "desc").limit(6).get(),
+      ]);
+
+      recentScansSummary = scansSnap.docs.map((doc) => {
+        const s = doc.data();
+        const extracted = (s.extracted ?? {}) as Record<string, unknown>;
+        const labTests = Array.isArray(extracted.labTests)
+          ? (extracted.labTests as Array<Record<string, unknown>>)
+              .map((t) => `${t.testName}: ${t.patientValue} (${t.status})`)
+              .join(", ")
+          : "";
+        const meds = Array.isArray(extracted.medicines)
+          ? (extracted.medicines as Array<Record<string, unknown>>)
+              .map((m) => `${m.brand} (${m.salt})`)
+              .join(", ")
+          : "";
+        return `[${s.type || "scan"}] ${s.summaryEn || ""}${labTests ? ` | Labs: ${labTests}` : ""}${meds ? ` | Meds: ${meds}` : ""}`.trim();
+      });
+
+      if (vitalsSnap.docs.length > 0) {
+        recentVitalsList = vitalsSnap.docs.map((doc) => {
+          const v = doc.data();
+          return {
+            type: String(v.type ?? "sugar"),
+            value: typeof v.value === "number" ? v.value : 0,
+            secondaryValue:
+              typeof v.secondaryValue === "number" ? v.secondaryValue : null,
+            unit: String(v.unit ?? ""),
+          };
+        });
+      }
+    } catch (err) {
+      console.warn("Firestore scans/vitals context fallback used:", err);
+    }
+
+    const latestScan = body.latestScanContext;
+    if (latestScan) {
+      const labStr = Array.isArray(latestScan.labTests)
+        ? latestScan.labTests
+            .map((t) => `${t.testName}: ${t.patientValue} [${t.status}]`)
+            .join(", ")
+        : "";
+      const medStr = Array.isArray(latestScan.medicines)
+        ? latestScan.medicines
+            .map((m) => `${m.brand} (${m.salt ?? ""} ${m.strength ?? ""})`.trim())
+            .join(", ")
+        : "";
+      const freshLine = `[LATEST SCAN: ${latestScan.documentType || "report"}${latestScan.clinicOrLabName ? ` · ${latestScan.clinicOrLabName}` : ""}] ${latestScan.summaryEn || ""}${labStr ? ` | Labs: ${labStr}` : ""}${medStr ? ` | Meds: ${medStr}` : ""}`.trim();
+      recentScansSummary = [freshLine, ...recentScansSummary].slice(0, 4);
+    }
+
+    const vitalsText =
+      recentVitalsList.length > 0
+        ? recentVitalsList
+            .map((v) =>
+              v.type === "bp" && v.secondaryValue
+                ? `BP ${v.value}/${v.secondaryValue} ${v.unit || "mmHg"}`
+                : `${v.type} ${v.value} ${v.unit || ""}`.trim()
+            )
+            .join(", ")
+        : "None recorded";
+
+    const prompt = `You are Hecwa's Clinical Nutrition Support AI for Pakistani families.
+Generate a deeply practical, personalized daily Food & Fruit Guide for this patient using ALL stored profile, medicine, vital, and scanned report information below:
+
+PATIENT PROFILE:
+- Name: ${profileCtx.name} (${profileCtx.relation}), Age: ${profileCtx.age}, Gender: ${profileCtx.gender}
+- Chronic Conditions: ${profileCtx.conditions.join(", ") || "General wellness"}
+- Allergies (NEVER recommend anything conflicting!): ${profileCtx.allergies.join(", ") || "None"}
+- Active Medications: ${profileCtx.activeMedications.map((m) => `${m.brand} (${m.salt} ${m.strength}, ${m.withFood})`).join("; ") || "None"}
+- Recent Vitals: ${vitalsText}
+- Scanned Prescriptions & Lab Reports:
+${recentScansSummary.length > 0 ? recentScansSummary.map((s) => `  • ${s}`).join("\n") : "  • None yet"}
+
+TARGET OUTPUT LANGUAGE: ${languageName(language)}
+
+STRICT CLINICAL & UX RULES:
+1. Frame strictly as supportive daily nutrition ALONGSIDE doctor-prescribed treatment — NEVER as a replacement for medicine, and NEVER diagnose or change doses.
+2. Use realistic, affordable, everyday Pakistani household foods, fruits, and vegetables (e.g., moong daal, jau ka daliya, guava/amrood, apple with peel, anaar, karela, bhindi, palak, kachumber salad, plain dahi, grilled fish/chicken, achaar, sugary chai, paratha).
+3. Check for real food-drug and food-condition clashes (e.g., grapefruit with statins/amlodipine, excess salt/achaar with hypertension, sugary chai/mithai/white bread with elevated sugar/HbA1c, dairy timing with antibiotics, heavy oily food with gastric reflux or high cholesterol).
+4. Keep EVERY field SHORT, CRISP, and SCANNABLE for busy users (no long paragraphs — 1 concise sentence per field):
+   - "name": short recognizable food/fruit name
+   - "tagline": 1 punchy takeaway (max 8 words) shown directly on the card
+   - "portion": SHORT exact quantity ("How much", max 8 words, e.g., "1 medium guava, once daily")
+   - "howToServe": 1 concise prep step (max 18 words; for limitAvoid, name the healthier Pakistani swap)
+   - "bestTime": short timing (max 8 words, e.g., "Mid-morning (11 AM)")
+   - "whyRecommended": 1 crisp personalized AI sentence (max 20 words) linking directly to their labs, vitals, or conditions
+   - "medicineNote": 1 brief sentence (max 16 words) on compatibility/timing with their active medicines
+   - "cautions": 2 very short practical tips (max 10 words each)
+   - "imageQuery": 1-3 simple ENGLISH words for looking up a real photograph of this exact food/fruit/vegetable (e.g., "guava fruit", "red apple", "lentil dal", "spinach", "bitter melon", "masala chai", "paratha") — ALWAYS in English even when target language is Urdu/Pashto/Hindi
+   - "cardColor": rich, saturated food-matched hex color for the full card backdrop with high contrast for white text (e.g., "#2C7E52" for guava/greens, "#B82D34" for apple/pomegranate, "#B57618" for daal/oats/banana, "#137F6E" for salad/spinach, "#8E2434" for limit/avoid foods)
+5. Keep all text in ${languageName(language)}, warm, scannable, and easy for elderly parents and busy caregivers to read or listen to in ~10 seconds. Never mention emergency phone numbers.
+
+Return ONLY a single valid JSON object (no markdown outside JSON):
+{
+  "basedOnSummary": "1 concise line explaining what patient info/scan tailored this guide",
+  "cookedFood": [ /* 3 rich objects */ ],
+  "fruits": [ /* 3 rich objects */ ],
+  "vegetables": [ /* 3 rich objects */ ],
+  "limitAvoid": [ /* 3-4 rich objects */ ],
+  "disclaimer": "short supportive nutrition disclaimer in target language"
+}`;
 
     const ai = getVertexClient();
-    const response = await ai.models.generateContent({
-      model: GEMINI_AGENT_MODEL,
-      contents: `Generate a practical Pakistani household Health Diet Guide for:
-Name: ${profileCtx.name}, Age: ${profileCtx.age}, Gender: ${profileCtx.gender}
-Conditions: ${profileCtx.conditions.join(", ") || "General wellness"}
-Allergies: ${profileCtx.allergies.join(", ") || "None"}
-Active Medications: ${profileCtx.activeMedications.map((m) => `${m.brand} (${m.salt})`).join(", ") || "None"}
-Target Language: ${languageName(language)}
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model: GEMINI_AGENT_MODEL,
+        contents: prompt,
+        config: { temperature: 0.2 },
+      });
+    } catch (err) {
+      console.warn("Primary diet model fallback:", err);
+      response = await ai.models.generateContent({
+        model: GEMINI_AGENT_FALLBACK,
+        contents: prompt,
+        config: { temperature: 0.2 },
+      });
+    }
 
-STRICT RULES:
-- Frame strictly as supportive daily nutrition ALONGSIDE doctor-prescribed treatment — NEVER as a replacement for medicine.
-- Use practical everyday Pakistani household foods (e.g., moong daal, daliya, guava/amrood, karela, bhindi, achaar, sugary chai).
-- Flag any food-drug or food-condition clashes in limitAvoid.
-- Return ONLY strict JSON:
-{
-  "cookedFood": ["3-4 concise items"],
-  "fruits": ["3 concise items"],
-  "vegetables": ["3 concise items"],
-  "limitAvoid": ["3-4 concise items with brief reason"],
-  "disclaimer": "short supportive nutrition disclaimer in target language"
-}`,
-      config: { temperature: 0.2 },
-    });
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = JSON.parse(stripJsonFences(response.text ?? "{}")) as Record<
+        string,
+        unknown
+      >;
+    } catch (err) {
+      console.warn("Diet JSON parse fallback:", err);
+      parsed = {};
+    }
 
-    const parsed = JSON.parse(stripJsonFences(response.text ?? "{}")) as Record<
-      string,
-      unknown
-    >;
+    const [cookedFood, fruits, vegetables, limitAvoid] = await Promise.all([
+      enrichDietItemsWithPhotos(sanitizeDietItems(parsed.cookedFood, "cooked", false)),
+      enrichDietItemsWithPhotos(sanitizeDietItems(parsed.fruits, "fruit", false)),
+      enrichDietItemsWithPhotos(sanitizeDietItems(parsed.vegetables, "veg", false)),
+      enrichDietItemsWithPhotos(sanitizeDietItems(parsed.limitAvoid, "limit", true)),
+    ]);
 
     const dietGuide = {
+      version: 2,
       language,
       updatedAt: Date.now(),
-      cookedFood: Array.isArray(parsed.cookedFood)
-        ? parsed.cookedFood.map(String)
-        : [],
-      fruits: Array.isArray(parsed.fruits) ? parsed.fruits.map(String) : [],
-      vegetables: Array.isArray(parsed.vegetables)
-        ? parsed.vegetables.map(String)
-        : [],
-      limitAvoid: Array.isArray(parsed.limitAvoid)
-        ? parsed.limitAvoid.map(String)
-        : [],
+      ...(latestScan?.scanId ? { sourceScanId: String(latestScan.scanId) } : {}),
+      basedOnSummary: String(
+        parsed.basedOnSummary ??
+          `Tailored for ${profileCtx.name.split(" ")[0]} from profile, medications & scans`
+      ),
+      cookedFood,
+      fruits,
+      vegetables,
+      limitAvoid,
       disclaimer: String(
         parsed.disclaimer ??
           "Daily nutritional support alongside doctor-prescribed treatment — never a replacement for medicine."
@@ -1077,6 +1347,36 @@ STRICT RULES:
   }
 );
 
+/**
+ * Function 4b: `resolveFoodPhoto`
+ * Resolves and caches a real food/fruit/vegetable photograph in Firestore
+ * (`food_photo_cache`) using Pexels/Unsplash (when configured) or Wikimedia
+ * Commons / Wikipedia REST (zero API key required).
+ */
+export const resolveFoodPhoto = onCall(
+  {
+    timeoutSeconds: 20,
+    memory: "256MiB",
+    cors: true,
+  },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Authentication required.");
+    }
+    const body = request.data as { query?: string };
+    const query = String(body?.query ?? "").trim().slice(0, 80);
+    if (!query) {
+      throw new HttpsError("invalid-argument", "query is required.");
+    }
+    const resolved = await resolveFoodPhotoUrl(db, query);
+    return {
+      imageUrl: resolved?.imageUrl ?? null,
+      source: resolved?.source ?? null,
+      query,
+    };
+  }
+);
+
 const EMERGENCY_PATTERNS = [
   /chest\s*pain/i,
   /heart\s*attack/i,
@@ -1092,7 +1392,7 @@ const EMERGENCY_PATTERNS = [
 
 /**
  * Function 5: `sehatAssistantChat`
- * Stateful Vertex AI Gemini 3.8 Flash assistant with deterministic 1122 Emergency
+ * Stateful Vertex AI Gemini 3.8 Flash assistant with deterministic Emergency
  * Red-Flag Gate, strict Health-Only Topic Guard, vital delta logging, and Care Navigation.
  */
 export const sehatAssistantChat = onCall(
@@ -1119,6 +1419,12 @@ export const sehatAssistantChat = onCall(
     if (!userMsg) {
       throw new HttpsError("invalid-argument", "message is required.");
     }
+    if (userMsg.length > MAX_CHAT_CHARS) {
+      throw new HttpsError(
+        "invalid-argument",
+        `message must be at most ${MAX_CHAT_CHARS} characters.`
+      );
+    }
 
     const profileId = body.profileId || "profile_ammi";
     const profileCtx = await loadProfileContext(
@@ -1126,36 +1432,38 @@ export const sehatAssistantChat = onCall(
       profileId,
       body.fallbackProfileContext
     );
-    const language = body.language || profileCtx.preferredLanguage || "en";
+    const language = supportedLanguage(
+      body.language,
+      supportedLanguage(profileCtx.preferredLanguage)
+    );
 
-    // Deterministic 1122 Emergency Red-Flag Gate — bypasses normal chat immediately!
+    // Deterministic Emergency Red-Flag Gate — bypasses normal chat immediately!
     if (EMERGENCY_PATTERNS.some((rx) => rx.test(userMsg))) {
       return {
         isEmergency: true,
-        callNumber: "1122",
         reply:
           language === "ur"
-            ? "یہ علامات ہنگامی ہو سکتی ہیں۔ براہ کرم فوراً ریسکیو 1122 پر کال کریں یا قریبی ایمرجنسی ہسپتال جائیں۔"
+            ? "یہ علامات ہنگامی ہو سکتی ہیں۔ براہ کرم فوراً قریبی ایمرجنسی ہسپتال جائیں۔"
             : language === "ps"
-            ? "دا نښې ممکن بیړنۍ وي. مهرباني وکړئ سمدستي 1122 ته زنګ ووهئ یا نږدې بیړني روغتون ته لاړ شئ."
-            : "These symptoms may indicate a medical emergency. Please call Rescue 1122 immediately or go to the nearest Emergency Room right now.",
+            ? "دا نښې ممکن بیړنۍ وي. مهرباني وکړئ سمدستي نږدې بیړني روغتون ته لاړ شئ."
+            : "These symptoms may indicate a medical emergency. Please go to the nearest Emergency Room right now.",
         nearbyEmergencyQuery: "Emergency Hospital near me",
         trace: [
           {
             toolName: "emergency_red_flag_gate",
             title: "Emergency Red-Flag Gate Triggered",
             inputSummary: "Critical symptom pattern detected",
-            outputSummary: "Immediate 1122 escalation & nearest ER routing",
+            outputSummary: "Immediate nearest ER routing",
             durationMs: 1,
             status: "warning",
           },
         ],
-        disclaimer: CLINICAL_DISCLAIMER,
+        disclaimer: "",
       };
     }
 
     const ai = getVertexClient();
-    const systemInstruction = `You are Hecwa Sehat Assistant for ${profileCtx.name} (${profileCtx.relation}, Age ${profileCtx.age}, Allergies: ${profileCtx.allergies.join(", ") || "None"}, Conditions: ${profileCtx.conditions.join(", ") || "None"}).
+    const systemInstruction = `You are Hecwa Assistant for ${profileCtx.name} (${profileCtx.relation}, Age ${profileCtx.age}, Allergies: ${profileCtx.allergies.join(", ") || "None"}, Conditions: ${profileCtx.conditions.join(", ") || "None"}).
 Active Medications: ${profileCtx.activeMedications.map((m) => `${m.brand} (${m.salt} ${m.strength}, ${m.doseCode}, times: ${m.times.join("/")})`).join("; ") || "None"}.
 
 STRICT RULES:
@@ -1171,10 +1479,22 @@ STRICT RULES:
   "careNavigation": null | { "specialistType": "string", "discussionLabs": ["string"], "nearbyQuery": "string", "doctorHandoverEn": "string" }
 }`;
 
+    const safeHistory = (Array.isArray(body.history) ? body.history : [])
+      .filter(
+        (item): item is { role: "user" | "model"; text: string } =>
+          (item.role === "user" || item.role === "model") &&
+          typeof item.text === "string"
+      )
+      .slice(-MAX_HISTORY_ITEMS)
+      .map((item) => ({
+        role: item.role,
+        text: item.text.trim().slice(0, MAX_HISTORY_ITEM_CHARS),
+      }))
+      .filter((item) => item.text.length > 0);
     const chatContents: Content[] = [
-      ...(body.history ?? []).slice(-6).map((h) => ({
-        role: h.role,
-        parts: [{ text: h.text }],
+      ...safeHistory.map((item) => ({
+        role: item.role,
+        parts: [{ text: item.text }],
       })),
       { role: "user", parts: [{ text: userMsg }] },
     ];
@@ -1248,7 +1568,7 @@ STRICT RULES:
           status: "ok",
         },
       ],
-      disclaimer: CLINICAL_DISCLAIMER,
+      disclaimer: "",
     };
   }
 );

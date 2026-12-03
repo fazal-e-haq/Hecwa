@@ -19,7 +19,7 @@
 ---
 
 ## Act 2 — Multilingual Scan, Deterministic Safety Audit & PKR Savings (0:15 – 0:40)
-* **Screen:** Tap the Emerald **Scan** CTA → tap **Al-Shifa Handwritten Parchi** sample.
+* **Screen:** Tap the Emerald **Scan** CTA → tap **Al-Shifa handwritten report** sample.
 * **Highlight on Desktop Split-Screen:**
   1. Original handwritten *parchi* left; plain-language localized explanation right.
   2. Tap the circular **Listen** button → play 3 seconds of native Urdu (`ur-PK`) Gemini-TTS audio.
@@ -50,6 +50,6 @@
 ---
 
 ## Act 5 — Airplane Mode Offline SQLite & On-Demand Gemma 3 Edge AI (1:18 – 1:35)
-* **Screen (Android):** Toggle **Airplane Mode ON** → purple **Offline Gemma** indicator appears → ask *"When is Ammi's next dose?"* → instant accurate answer from local SQLite + on-device **Gemma 3 270M** (downloaded on demand in Profile Settings, never bundled in APK) + open **Profile** to show cached **Daily Diet Guide** & **Offline Edge AI** manager.
+* **Screen (Android):** Toggle **Airplane Mode ON** → purple **Offline Gemma** indicator appears → ask *"When is Ammi's next dose?"* → instant accurate answer from local SQLite + on-device **Gemma 3 270M** (downloaded on demand in Profile Settings, never bundled in APK). Open **Settings → Offline AI** to show the installed model.
 * **Voiceover:**
-  > *"Even in Airplane Mode with zero internet, Hecwa checks Ammi's schedule, allergies, same-salt PKR prices, and cached diet guide locally using Android SQLite and on-demand Gemma 3—syncing automatically the moment connectivity returns. Hecwa: safe, multilingual AI healthcare for every Pakistani family."*
+  > *"Even in Airplane Mode with zero internet, Hecwa checks Ammi's schedule, allergies, and cached diet guide locally using Android SQLite and on-demand Gemma 3—syncing automatically the moment connectivity returns. Hecwa: safe, multilingual AI healthcare for every Pakistani family."*

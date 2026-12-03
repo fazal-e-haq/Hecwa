@@ -1,40 +1,49 @@
 import 'package:cloud_functions/cloud_functions.dart';
+import 'package:firebase_ai/firebase_ai.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:uuid/uuid.dart';
+
 import '../database/local_db_repository.dart';
 import '../models/hecwa_models.dart';
 import '../services/hecwa_sync_service.dart';
 import '../services/places_service.dart';
 import '../services/tracker_and_vital_analytics.dart';
 import '../state/app_providers.dart';
+import '../utils/hecwa_id.dart';
 import 'assistant_models.dart';
-import 'local_gemma.dart';
+import 'health_memory_engine.dart';
+import 'hecwa_agent_toolkit.dart';
+import 'hecwa_health_rag.dart';
 import 'scan_analysis_models.dart';
 
-/// Hybrid Online + Offline Sehat Assistant Router.
-/// - Layer 0 (<1ms, always on): Deterministic 1122 Emergency Red-Flag Gate.
-/// - Layer 1 (Online): Cloud Function v2 `sehatAssistantChat` (Vertex AI Gemini 3.8 Flash)
-///   + live vital persistence/delta check + Google Places (`findNearbyCare`).
-/// - Layer 2 (Offline Android / Fallback): On-device **Gemma 3 LiteRT-LM** (when downloaded)
-///   augmented with SQLite profile/meds/doses/vitals + deterministic offline clinical guardrails.
+/// Online Hecwa AI Assistant Router.
+/// - Layer 0 (<1ms): Deterministic Emergency Red-Flag Gate & Health Topic Guard.
+/// - Layer 1 (Primary Online): Direct Firebase AI Logic (`FirebaseAI.googleAI()`)
+///   cascading across `gemini-3.5-flash-lite` → `gemini-3.8-flash` → `gemini-4-neon`,
+///   powered by Health RAG + native 10-tool Function Calling (`HecwaAgentToolkit`),
+///   instant vital logging + Firestore sync, and Google Places (`findNearbyCare`).
+/// - Layer 2 (Secondary Online): Cloud Function v2 `sehatAssistantChat`.
 class AiAgentRouter {
   AiAgentRouter({
     required LocalDbRepository localDb,
     required HecwaSyncService syncService,
     required PlacesService placesService,
     FirebaseFunctions? functions,
-    Future<String?> Function({
-      required String systemInstruction,
-      required String userPrompt,
-    })?
-    localGemmaRunner,
+    HecwaAgentToolkit? agentToolkit,
+    HecwaHealthRagEngine? ragEngine,
   }) : this._(
          localDb,
          syncService,
          placesService,
          functions,
-         localGemmaRunner,
+         ragEngine ?? HecwaHealthRagEngine(localDb: localDb),
+         agentToolkit ??
+             HecwaAgentToolkit(
+               localDb: localDb,
+               syncService: syncService,
+               ragEngine: ragEngine ?? HecwaHealthRagEngine(localDb: localDb),
+             ),
        );
 
   AiAgentRouter._(
@@ -42,21 +51,20 @@ class AiAgentRouter {
     this._syncService,
     this._placesService,
     this._functionsOverride,
-    this._localGemmaRunner,
+    this._ragEngine,
+    this._toolkit,
   );
 
   final LocalDbRepository _localDb;
   final HecwaSyncService _syncService;
   final PlacesService _placesService;
   final FirebaseFunctions? _functionsOverride;
-  final Future<String?> Function({
-    required String systemInstruction,
-    required String userPrompt,
-  })?
-  _localGemmaRunner;
+  final HecwaHealthRagEngine _ragEngine;
+  final HecwaAgentToolkit _toolkit;
 
   FirebaseFunctions get _functions =>
-      _functionsOverride ?? FirebaseFunctions.instanceFor(region: 'us-central1');
+      _functionsOverride ??
+      FirebaseFunctions.instanceFor(region: 'us-central1');
 
   Future<AssistantMessage> sendMessage({
     required String message,
@@ -67,9 +75,9 @@ class AiAgentRouter {
     String cityFallback = 'Islamabad Pakistan',
   }) async {
     final now = DateTime.now().millisecondsSinceEpoch;
-    final msgId = 'msg_${const Uuid().v4().substring(0, 8)}';
+    final msgId = HecwaId.prefixed('msg');
 
-    // 0. Deterministic 1122 Emergency Red-Flag Gate (< 1 ms, works offline & online!)
+    // 0. Deterministic Emergency Red-Flag Gate (< 1 ms)
     if (EmergencyRedFlagGate.isEmergency(message)) {
       final erCare = await _placesService.findNearbyCare(
         facilityType: 'Emergency Hospital',
@@ -84,15 +92,14 @@ class AiAgentRouter {
         text: EmergencyRedFlagGate.localizedEmergencyReply(languageCode),
         timestamp: now,
         isEmergency: true,
-        callNumber: '1122',
-        engineMode: isOnline ? 'cloud_gemini' : 'offline_gemma',
+        engineMode: 'cloud_gemini',
         emergencyPlaces: erCare.places,
         trace: [
           const AgentTraceEntry(
             toolName: 'emergency_red_flag_gate',
             title: 'Emergency Red-Flag Gate Triggered',
             inputSummary: 'Critical symptom keyword detected',
-            outputSummary: 'Immediate Rescue 1122 + nearest ER escalation',
+            outputSummary: 'Nearest Emergency Room escalation',
             durationMs: 1,
             status: 'warning',
           ),
@@ -100,33 +107,188 @@ class AiAgentRouter {
       );
     }
 
-    // Load local family context from SQLite/Web cache for both cloud & offline paths.
-    final activeMeds = (await _localDb.getMedications(profile.id))
+    // Handle brief greetings warmly & concisely — introduce Hecwa ONLY on the
+    // first turn so follow-up "hi" never repeats a robotic self-introduction.
+    if (HealthTopicGuard.isGreeting(message)) {
+      final firstName = profile.name.split(' ').first;
+      final greetingText = history.isEmpty
+          ? HealthTopicGuard.localizedGreetingReply(languageCode, firstName)
+          : switch (languageCode) {
+              'ur' => 'جی $firstName! بتائیے کیسے مدد کروں؟',
+              'ur-Latn' => 'Ji $firstName! Bataiye kaise madad karoon?',
+              'ps' => 'هو $firstName! څنګه مرسته کولی شم؟',
+              'hi' => 'जी $firstName! बताइए कैसे मदद करूँ?',
+              _ => 'Hi $firstName! What can I help you with?',
+            };
+      return AssistantMessage(
+        id: msgId,
+        role: 'model',
+        text: greetingText,
+        timestamp: now,
+        engineMode: 'cloud_gemini',
+      );
+    }
+
+    // Decline unrelated requests before reading health records or calling a model.
+    if (HealthTopicGuard.isClearlyOffTopic(message)) {
+      const guardTrace = AgentTraceEntry(
+        toolName: 'health_topic_guard',
+        title: 'Health-Only Topic Guard',
+        inputSummary: 'Non-health topic detected',
+        outputSummary: 'Politely declined off-topic prompt',
+        durationMs: 1,
+        status: 'ok',
+      );
+      return AssistantMessage(
+        id: msgId,
+        role: 'model',
+        text: HealthTopicGuard.localizedDeclineReply(languageCode),
+        timestamp: now,
+        offTopicDeclined: true,
+        engineMode: 'cloud_gemini',
+        trace: [guardTrace],
+      );
+    }
+
+    // BUG-04 FIX: Vital logging without profile snapshot.
+    // Capture profile.id NOW — before ANY await — so if the active profile
+    // changes (e.g., user switches profile tab) during the async cloud call,
+    // vitals are still stored under the profile that was active when the user
+    // sent the message, not whatever profile happens to be active when the
+    // response arrives.
+    final profileId = profile.id;
+
+    // Load local family context + saved health memories from SQLite/Web cache
+    // in parallel so BOTH Online and Offline AI share identical memories.
+    final localContext = await Future.wait([
+      _localDb.getMedications(profileId),
+      _localDb.getDoseLogs(profileId),
+      _localDb.getVitals(profileId),
+      _localDb.getHealthMemories(profileId),
+    ]);
+    final activeMeds = (localContext[0] as List<MedicationRecord>)
         .where((m) => m.active)
         .toList();
-    final doseLogs = await _localDb.getDoseLogs(profile.id);
-    final vitals = await _localDb.getVitals(profile.id);
+    final doseLogs = localContext[1] as List<DoseLogRecord>;
+    final vitals = localContext[2] as List<VitalRecord>;
+    final existingMemories = List<HealthMemoryRecord>.from(
+      localContext[3] as List<HealthMemoryRecord>,
+    );
 
-    // 1. Online Cloud Gemini 3.8 Flash path
+    // Intelligent Memory Extraction (100% local, works offline & online).
+    // - Auto-saves non-sensitive symptom/condition changes with deduplication.
+    // - Updates profile age if mentioned directly in natural speech.
+    // - Gates sensitive diagnoses/allergies behind explicit user consent.
+    final extraction = HealthMemoryEngine.extract(message, profile: profile);
+    var effectiveProfile = profile;
+    String? memorySavedNotice;
+    HealthMemoryRecord? pendingMemoryConsent;
+
+    if (extraction.ageUpdate != null) {
+      final prevAge = extraction.ageUpdate!.previousAge ?? profile.age;
+      final newAge = extraction.ageUpdate!.newAge;
+      effectiveProfile = profile.copyWith(
+        age: newAge,
+        updatedAt: now,
+        isSynced: false,
+      );
+      await _syncService.saveProfile(effectiveProfile);
+      final ageMem = HealthMemoryRecord(
+        id: HecwaId.prefixed('mem'),
+        profileId: profileId,
+        category: 'profile_update',
+        topic: 'age',
+        summary: 'Updated age from $prevAge to $newAge.',
+        status: 'updated',
+        recordedDate: HealthMemoryEngine.formatIsoDate(DateTime.now()),
+        isSensitive: false,
+        userConfirmed: true,
+        createdAt: now,
+        updatedAt: now,
+      );
+      await _syncService.saveHealthMemory(ageMem);
+      existingMemories.insert(0, ageMem);
+      memorySavedNotice = 'Updated profile age to $newAge';
+    }
+
+    if (extraction.autoSaveMemories.isNotEmpty) {
+      for (final mem in extraction.autoSaveMemories) {
+        await _syncService.saveHealthMemory(mem);
+        existingMemories.removeWhere(
+          (m) =>
+              m.category == mem.category &&
+              m.topic.toLowerCase() == mem.topic.toLowerCase() &&
+              m.recordedDate == mem.recordedDate,
+        );
+        existingMemories.insert(0, mem);
+      }
+      final topics = extraction.autoSaveMemories
+          .map((m) => '${m.topic} (${m.status})')
+          .join(', ');
+      memorySavedNotice = memorySavedNotice == null
+          ? 'Saved to health memory: $topics'
+          : '$memorySavedNotice · Saved: $topics';
+    }
+
+    if (extraction.consentRequiredMemories.isNotEmpty) {
+      pendingMemoryConsent = extraction.consentRequiredMemories.first;
+    }
+
+    // Retrieve top relevant saved memories for this turn (for both online & offline prompts).
+    final relevantMemories = HealthMemoryEngine.retrieveRelevant(
+      message,
+      existingMemories,
+      limit: 5,
+    );
+    final memoriesForPrompt = relevantMemories.isNotEmpty
+        ? relevantMemories
+        : existingMemories.where((m) => m.userConfirmed).take(4).toList();
+
+    // 1. Online Path (Direct Firebase AI Logic first → Cloud Function secondary)
     if (isOnline) {
+      // 1a. Direct Firebase AI Logic (works on FREE Gemini Developer API tier AND billed tier!)
+      final directReply = await _tryDirectFirebaseAi(
+        msgId: msgId,
+        now: now,
+        message: message,
+        profile: effectiveProfile,
+        languageCode: languageCode,
+        history: history,
+        activeMeds: activeMeds,
+        doseLogs: doseLogs,
+        vitals: vitals,
+        memories: memoriesForPrompt,
+        memorySavedNotice: memorySavedNotice,
+        pendingMemoryConsent: pendingMemoryConsent,
+        cityFallback: cityFallback,
+      );
+      if (directReply != null) return directReply;
+
+      // 1b. Secondary Cloud Function `sehatAssistantChat` (when billing/Vertex AI is active)
       try {
         final tStart = DateTime.now().millisecondsSinceEpoch;
         final callable = _functions.httpsCallable(
           'sehatAssistantChat',
-          options: HttpsCallableOptions(timeout: const Duration(seconds: 90)),
+          options: HttpsCallableOptions(timeout: const Duration(seconds: 20)),
         );
 
         final res = await callable.call<dynamic>({
           'message': message,
-          'profileId': profile.id,
+          'profileId': profileId,
           'language': languageCode,
+          // Latest four turns keep the prompt small and relevant, lowering
+          // response latency and token cost without losing conversation flow.
           'history': history
               .where((m) => !m.isEmergency)
-              .take(6)
+              .toList()
+              .reversed
+              .take(4)
+              .toList()
+              .reversed
               .map((m) => {'role': m.role, 'text': m.text})
               .toList(),
           'fallbackProfileContext': {
-            'profileId': profile.id,
+            'profileId': profileId,
             'name': profile.name,
             'relation': profile.relation,
             'age': profile.age,
@@ -155,9 +317,9 @@ class AiAgentRouter {
         final data = _asStringMap(res.data);
         final trace = <AgentTraceEntry>[
           if (data['trace'] is List)
-            ...(data['trace'] as List)
-                .whereType<Map>()
-                .map((m) => AgentTraceEntry.fromMap(_asStringMap(m))),
+            ...(data['trace'] as List).whereType<Map>().map(
+              (m) => AgentTraceEntry.fromMap(_asStringMap(m)),
+            ),
         ];
 
         // Mirror any conversational vital update locally + compute baseline delta.
@@ -168,8 +330,8 @@ class AiAgentRouter {
           );
           if (parsedVital.value > 0) {
             final record = VitalRecord(
-              id: 'vital_chat_${const Uuid().v4().substring(0, 8)}',
-              profileId: profile.id,
+              id: HecwaId.prefixed('vital_chat'),
+              profileId: profileId, // BUG-04: snapshot, not live provider read
               type: parsedVital.type,
               value: parsedVital.value,
               secondaryValue: parsedVital.secondaryValue,
@@ -201,7 +363,8 @@ class AiAgentRouter {
               AgentTraceEntry(
                 toolName: 'update_vital_reading',
                 title: 'Logged Vital & Checked Trend Baseline',
-                inputSummary: '${record.type} = ${vitalSummary.formattedReading}',
+                inputSummary:
+                    '${record.type} = ${vitalSummary.formattedReading}',
                 outputSummary: insight?.deltaLabel ?? 'Saved to Sehat File',
                 durationMs: 4,
                 status: vitalSummary.isConcerning ? 'warning' : 'ok',
@@ -265,235 +428,317 @@ class AiAgentRouter {
           vitalLogged: vitalSummary,
           careNavigation: careNav,
           trace: trace,
+          memorySavedNotice: memorySavedNotice,
+          pendingMemoryConsent: pendingMemoryConsent,
         );
       } catch (e) {
-        debugPrint('Cloud Sehat Assistant failed — failing over to local engine: $e');
+        debugPrint('Cloud Sehat Assistant failed: $e');
       }
     }
 
-    // 2. Offline / Failover Path (Offline Gemma 3 LiteRT-LM + SQLite Clinical Engine)
-    return _handleOfflineOrFallback(
-      msgId: msgId,
-      now: now,
-      message: message,
-      profile: profile,
-      languageCode: languageCode,
-      activeMeds: activeMeds,
-      doseLogs: doseLogs,
-      vitals: vitals,
-      cityFallback: cityFallback,
-      wasCloudFailover: isOnline,
+    // 2. Clean Internet-Required Response (no offline AI model)
+    final offlineNotice = switch (languageCode) {
+      'ur' =>
+        'Hecwa AI کو انٹرنیٹ کنکشن کی ضرورت ہے۔ براہ کرم Wi-Fi یا موبائل ڈیٹا آن کر کے دوبارہ کوشش کریں۔',
+      'ur-Latn' =>
+        'Hecwa AI ke liye internet connection zaroori hai. Please Wi-Fi ya mobile data connect kar ke dobara try karein.',
+      'ps' =>
+        'Hecwa AI انټرنېټ اتصال ته اړتیا لري. مهرباني وکړئ Wi-Fi یا موبایل ډېټا فعاله کړئ او بیا هڅه وکړئ.',
+      'hi' =>
+        'Hecwa AI के लिए इंटरनेट कनेक्शन आवश्यक है। कृपया Wi-Fi या मोबाइल डेटा कनेक्ट करके फिर से प्रयास करें।',
+      _ =>
+        'Hecwa AI requires an internet connection. Please connect to Wi-Fi or mobile data and try again.',
+    };
+    return AssistantMessage(
+      id: msgId,
+      role: 'model',
+      text: offlineNotice,
+      timestamp: now,
+      engineMode: 'cloud_gemini',
+      memorySavedNotice: memorySavedNotice,
+      pendingMemoryConsent: pendingMemoryConsent,
     );
   }
 
-  Future<AssistantMessage> _handleOfflineOrFallback({
+  /// Direct Firebase AI Logic (`FirebaseAI.googleAI()`) path.
+  /// Works 24/7 on BOTH the free Gemini Developer API tier and paid credit
+  /// windows, powered by On-Device Hybrid Health RAG + Native Multi-Step
+  /// Function Calling (`HecwaAgentToolkit`).
+  Future<AssistantMessage?> _tryDirectFirebaseAi({
     required String msgId,
     required int now,
     required String message,
     required FamilyProfile profile,
     required String languageCode,
+    required List<AssistantMessage> history,
     required List<MedicationRecord> activeMeds,
     required List<DoseLogRecord> doseLogs,
     required List<VitalRecord> vitals,
+    required List<HealthMemoryRecord> memories,
+    String? memorySavedNotice,
+    HealthMemoryRecord? pendingMemoryConsent,
     required String cityFallback,
-    required bool wasCloudFailover,
   }) async {
-    final trace = <AgentTraceEntry>[];
-
-    // 2a. Offline Health-Only Topic Guard
-    if (HealthTopicGuard.isClearlyOffTopic(message)) {
-      trace.add(
-        const AgentTraceEntry(
-          toolName: 'health_topic_guard',
-          title: 'Health-Only Topic Guard',
-          inputSummary: 'Non-health topic detected',
-          outputSummary: 'Politely declined off-topic prompt',
-          durationMs: 1,
-          status: 'ok',
-        ),
-      );
-      return AssistantMessage(
-        id: msgId,
-        role: 'model',
-        text: HealthTopicGuard.localizedDeclineReply(languageCode),
-        timestamp: now,
-        offTopicDeclined: true,
-        engineMode: 'offline_sqlite',
-        trace: trace,
-      );
-    }
-
-    // 2b. Check for offline conversational vital reading (e.g. "sugar jumped to 195" or "bp 150/95")
-    final vitalFromText = await _tryLogOfflineVitalFromMessage(
-      message: message,
-      profile: profile,
-      existingVitals: vitals,
-      now: now,
-    );
-    if (vitalFromText != null) {
-      trace.add(
-        AgentTraceEntry(
-          toolName: 'update_vital_reading',
-          title: 'Offline SQLite Vital Log (Queued for Sync)',
-          inputSummary:
-              '${vitalFromText.type} = ${vitalFromText.formattedReading}',
-          outputSummary: vitalFromText.deltaNote,
-          durationMs: 3,
-          status: vitalFromText.isConcerning ? 'warning' : 'ok',
-        ),
-      );
-    }
-
-    // 2c. Build concise SQLite clinical snapshot for Gemma 3 & deterministic responder
+    if (Firebase.apps.isEmpty) return null;
+    final tStart = DateTime.now().millisecondsSinceEpoch;
     final today = DateTime.now();
     final todaySlots = TrackerAnalytics.buildSlotsForDate(
       medications: activeMeds,
       logs: doseLogs,
       date: today,
     );
-    final pendingSlots = todaySlots.where((s) => !s.isTaken && !s.isSkipped).toList();
-    final firstName = profile.name.split(' ').first;
+    final scheduleText = todaySlots.isEmpty
+        ? 'No active medicines scheduled.'
+        : todaySlots
+              .map(
+                (s) =>
+                    '${s.time} (${s.periodLabel}): ${s.medication.brand} (${s.medication.salt} ${s.medication.strength}, ${s.medication.withFood.replaceAll('_', ' ')}) [${s.status}]',
+              )
+              .join('; ');
 
-    // Build deterministic Care Navigation card if user mentions persistent pain/symptoms
-    final CareNavigationData? offlineCareNav = _maybeBuildOfflineCareNav(
+    final rag = await _ragEngine.retrieve(
+      query: message,
+      profile: profile,
+      preloadedMeds: activeMeds,
+      preloadedLogs: doseLogs,
+      preloadedVitals: vitals,
+      preloadedMemories: memories,
+      maxChars: 1900,
+    );
+
+    final languageName = switch (languageCode) {
+      'ur' => 'Urdu (اردو script)',
+      'ur-Latn' => 'Roman Urdu (everyday Pakistani style)',
+      'ps' => 'Pashto (پښتو script)',
+      'hi' => 'Hindi (हिन्दी script)',
+      _ => 'English',
+    };
+
+    final systemInstruction = '''
+You are Hecwa, an intelligent, caring, action-taking family health agent (Gemini/ChatGPT quality) for Pakistani households.
+Reply strictly in $languageName unless the user clearly writes in another language.
+
+Retrieved Health Knowledge & Family Context (On-Device RAG):
+${rag.promptContext}
+Today's Medicine Schedule: $scheduleText
+
+Core Agent Behavior & Clinical Helpfulness Rules:
+1. NEVER re-introduce yourself ("I am Hecwa...") when answering questions or during ongoing conversation. Jump straight into solving the user's request in the very first sentence.
+2. Give REAL, practical, step-by-step help for every health question (headache, fever, acidity, cold/cough, body ache, sleep, stress, diet, nutrition, vitals, labs, fitness, family care). Do NOT brush off everyday symptoms like a mild headache with just "go see a doctor."
+3. When the user asks to suggest a medicine or asks for relief:
+   - FIRST call `check_and_suggest_otc` to check their allergies, active medicines, drug interactions, conditions, and age.
+   - Give practical home-care steps AND share safe, commonly used OTC options (generic + common Pakistani brand names) tailored to their profile, explicitly flagging anything to avoid (e.g., NSAIDs if gastric/BP/kidney/NSAID allergy/age 65+).
+   - For prescription-only drugs (antibiotics, steroids, BP/diabetes prescription changes), clearly explain why a doctor must prescribe them while still giving immediate safe relief steps.
+   - End with ONE very short line: "Confirm with your doctor or pharmacist whether this suits you."
+4. YOU ARE AN AGENT — ALWAYS USE YOUR TOOLS TO ACT ON THE APP:
+   - User asks to suggest foods based on their info -> call `suggest_foods_for_profile` (set `saveToHome: true` if they want it saved or have none saved yet).
+   - User asks to add/save a food into Recommended Food -> call `add_recommended_food` immediately and confirm it is live on their Home screen.
+   - User asks to remove a food -> call `remove_recommended_food`.
+   - User asks to add a medicine reminder, mark a dose taken/skipped, log BP/sugar/temp/weight, update age/conditions/allergies, or save/recall health memories -> call the matching tool immediately.
+5. Keep replies crisp, warm, and easy to scan on a phone (concise sentences or "• " bullet points, NO `#` headings or `**` markdown clutter).
+6. Politely decline clearly non-health topics (cricket, coding, politics, movies) in one short sentence.
+7. Only escalate to Emergency Room immediately for true red-flag emergencies (chest pain, trouble breathing, stroke signs, fainting, heavy bleeding, sudden worst thunderclap headache).
+''';
+
+    // Log any vital reading mentioned in chat immediately to SQLite + Firestore sync.
+    final vitalFromText = await _tryLogVitalFromMessage(
+      message: message,
+      profile: profile,
+      existingVitals: vitals,
+      now: now,
+    );
+    final promptMessage = vitalFromText != null
+        ? '$message\n[System note: Vital ${vitalFromText.type} = ${vitalFromText.formattedReading} was already saved to Sehat File. Baseline note: ${vitalFromText.deltaNote}. Do NOT call log_vital_reading again for this reading.]'
+        : message;
+
+    final baseContents = <Content>[
+      for (final turn in history
+          .where((m) => !m.isEmergency && m.text.trim().isNotEmpty)
+          .toList()
+          .reversed
+          .take(6)
+          .toList()
+          .reversed)
+        turn.isUser
+            ? Content.text(turn.text)
+            : Content.model([TextPart(turn.text)]),
+      Content.text(promptMessage),
+    ];
+
+    final candidates = <({String name, GenerationConfig config, Duration timeout, bool withTools})>[
+      (
+        name: 'gemini-3.5-flash-lite',
+        config: GenerationConfig(temperature: 0.35, maxOutputTokens: 650),
+        timeout: const Duration(seconds: 14),
+        withTools: true,
+      ),
+      (
+        name: 'gemini-3.8-flash',
+        config: GenerationConfig(temperature: 0.35, maxOutputTokens: 650),
+        timeout: const Duration(seconds: 14),
+        withTools: true,
+      ),
+      (
+        name: 'gemini-4-neon',
+        config: GenerationConfig(temperature: 0.35, maxOutputTokens: 650),
+        timeout: const Duration(seconds: 14),
+        withTools: true,
+      ),
+      (
+        name: 'gemini-3.5-flash-lite',
+        config: GenerationConfig(temperature: 0.35, maxOutputTokens: 600),
+        timeout: const Duration(seconds: 12),
+        withTools: false,
+      ),
+    ];
+
+    String? replyText;
+    String? usedModel;
+    final executedTools = <AgentToolExecutionResult>[];
+    VitalLoggedSummary? effectiveVital = vitalFromText;
+
+    for (final candidate in candidates) {
+      try {
+        final model = FirebaseAI.googleAI().generativeModel(
+          model: candidate.name,
+          systemInstruction: Content.system(systemInstruction),
+          generationConfig: candidate.config,
+          tools: candidate.withTools ? HecwaAgentToolkit.geminiTools : null,
+        );
+        final conversation = List<Content>.from(baseContents);
+        var response = await model.generateContent(conversation).timeout(
+          candidate.timeout,
+        );
+
+        // Multi-step agentic tool-calling loop (up to 3 hops per user turn).
+        for (var hop = 0; hop < 3 && response.functionCalls.isNotEmpty; hop++) {
+          final calls = response.functionCalls.toList();
+          final modelContent = response.candidates.isNotEmpty
+              ? response.candidates.first.content
+              : Content.model(calls);
+          conversation.add(modelContent);
+
+          final fnResponses = <FunctionResponse>[];
+          for (final call in calls) {
+            final toolResult = await _toolkit.executeTool(
+              name: call.name,
+              args: call.args,
+              activeProfile: profile,
+              languageCode: languageCode,
+            );
+            executedTools.add(toolResult);
+            if (toolResult.vitalLogged != null) {
+              effectiveVital = toolResult.vitalLogged;
+            }
+            fnResponses.add(
+              FunctionResponse(
+                call.name,
+                toolResult.responseMap,
+                id: call.id,
+              ),
+            );
+          }
+          conversation.add(Content.functionResponses(fnResponses));
+          response = await model.generateContent(conversation).timeout(
+            candidate.timeout,
+          );
+        }
+
+        final text = (response.text ?? '').trim();
+        if (text.isNotEmpty) {
+          replyText = text;
+          usedModel = candidate.name;
+          break;
+        }
+        if (executedTools.isNotEmpty) {
+          replyText = executedTools.map((t) => t.humanSummary).join('\n\n');
+          usedModel = candidate.name;
+          break;
+        }
+      } catch (e) {
+        debugPrint(
+          'FirebaseAI.googleAI(${candidate.name}, tools=${candidate.withTools}) skipped: $e',
+        );
+      }
+    }
+
+    if (replyText == null || usedModel == null) return null;
+
+    final trace = <AgentTraceEntry>[
+      AgentTraceEntry(
+        toolName: 'firebase_ai_google_ai',
+        title: 'Hecwa Agent ($usedModel · On-Device RAG)',
+        inputSummary:
+            'RAG sources: ${rag.sourcesUsed.join(', ')} · ${executedTools.length} tool(s) called',
+        outputSummary: 'Personalized agent response generated',
+        durationMs: DateTime.now().millisecondsSinceEpoch - tStart,
+        status: 'ok',
+      ),
+      for (final t in executedTools)
+        AgentTraceEntry(
+          toolName: t.toolName,
+          title: 'Agent Action · ${t.actionBadge ?? t.toolName}',
+          inputSummary: 'Executed on local SQLite + Firestore sync',
+          outputSummary: t.humanSummary.length > 100
+              ? '${t.humanSummary.substring(0, 100)}…'
+              : t.humanSummary,
+          durationMs: 6,
+          status: t.ok ? 'ok' : 'warning',
+        ),
+    ];
+
+    if (effectiveVital != null && executedTools.every((t) => t.vitalLogged == null)) {
+      trace.add(
+        AgentTraceEntry(
+          toolName: 'update_vital_reading',
+          title: 'Logged Vital & Synced to Sehat File',
+          inputSummary:
+              '${effectiveVital.type} = ${effectiveVital.formattedReading}',
+          outputSummary: effectiveVital.deltaNote,
+          durationMs: 4,
+          status: effectiveVital.isConcerning ? 'warning' : 'ok',
+        ),
+      );
+    }
+
+    final actionBadges = [
+      if (memorySavedNotice != null && memorySavedNotice.isNotEmpty)
+        memorySavedNotice,
+      for (final t in executedTools)
+        if (t.actionBadge != null && t.actionBadge!.isNotEmpty) t.actionBadge!,
+    ];
+    final combinedNotice = actionBadges.isEmpty
+        ? null
+        : actionBadges.join(' · ');
+
+    // Attach Care Navigation card ONLY when user asks for a clinic/specialist or reports persistent/severe care need.
+    CareNavigationData? careNav = _maybeBuildCareNav(
       message: message,
       profile: profile,
       activeMeds: activeMeds,
       cityFallback: cityFallback,
     );
-
-    // 2d. Try On-Device Gemma 3 LiteRT-LM if downloaded & ready on Android!
-    if (_localGemmaRunner != null) {
-      final tGemma = DateTime.now().millisecondsSinceEpoch;
-      final scheduleText = todaySlots.isEmpty
-          ? 'No active medicines.'
-          : todaySlots
-                .map(
-                  (s) =>
-                      '${s.time} (${s.periodLabel}): ${s.medication.brand} ${s.medication.strength} [${s.status}]',
-                )
-                .join('; ');
-      final latestVitalsText = vitals.take(4).map((v) {
-        final reading = v.type == 'bp' && v.secondaryValue != null
-            ? '${v.value.toInt()}/${v.secondaryValue!.toInt()} ${v.unit}'
-            : '${v.value} ${v.unit}';
-        return '${v.type}: $reading';
-      }).join(', ');
-
-      final sysPrompt = '''
-You are Hecwa Offline Gemma, a compassionate Pakistani family health assistant running 100% locally on Android.
-Profile: ${profile.name} (${profile.relation}, Age ${profile.age}), Allergies: ${profile.allergies.join(', ')}, Conditions: ${profile.conditions.join(', ')}.
-Today's Schedule: $scheduleText
-Recent Vitals: ${latestVitalsText.isEmpty ? 'None' : latestVitalsText}
-STRICT RULES:
-- NEVER diagnose diseases, prescribe new medicines, or alter doses.
-- Answer concisely and warmly in language code "$languageCode".
-- For emergencies advise calling Rescue 1122 immediately.
-- Remind user to confirm clinical changes with a doctor or pharmacist.
-''';
-
-      final gemmaReply = await _localGemmaRunner(
-        systemInstruction: sysPrompt,
-        userPrompt: message,
+    if (careNav != null) {
+      final tPlaces = DateTime.now().millisecondsSinceEpoch;
+      final nearby = await _placesService.findNearbyCare(
+        facilityType: 'clinic hospital',
+        specialistKeyword: careNav.specialistType,
+        city: cityFallback,
+        openNow: true,
+        isOnline: true,
       );
-
-      if (gemmaReply != null && gemmaReply.isNotEmpty) {
-        trace.insert(
-          0,
-          AgentTraceEntry(
-            toolName: 'local_gemma_litertlm',
-            title: 'On-Device Gemma 3 (LiteRT-LM Offline)',
-            inputSummary:
-                'Injected ${todaySlots.length} doses & ${vitals.length} vitals from SQLite',
-            outputSummary: 'Generated locally with zero internet',
-            durationMs: DateTime.now().millisecondsSinceEpoch - tGemma,
-            status: 'ok',
-          ),
-        );
-        return AssistantMessage(
-          id: msgId,
-          role: 'model',
-          text: gemmaReply,
-          timestamp: now,
-          engineMode: 'offline_gemma',
-          vitalLogged: vitalFromText,
-          careNavigation: offlineCareNav,
-          trace: trace,
-        );
-      }
-    }
-
-    // 2e. Deterministic Offline SQLite Clinical Responder (100% reliable even before Gemma download)
-    final lower = message.toLowerCase();
-    String reply;
-
-    if (vitalFromText != null) {
-      reply =
-          'Saved $firstName\'s ${vitalFromText.type.toUpperCase()} reading (${vitalFromText.formattedReading}) locally to Sehat File. ${vitalFromText.deltaNote}';
-    } else if (lower.contains('dose') ||
-        lower.contains('next') ||
-        lower.contains('medicine') ||
-        lower.contains('dawai') ||
-        lower.contains('khurak') ||
-        lower.contains('دوائی') ||
-        lower.contains('خوراک')) {
-      if (pendingSlots.isNotEmpty) {
-        final next = pendingSlots.first;
-        final remainingList = pendingSlots
-            .take(3)
-            .map(
-              (s) =>
-                  '• ${s.time} (${s.periodLabel}): ${s.medication.brand} ${s.medication.strength} (${s.medication.withFood.replaceAll('_', ' ')})',
-            )
-            .join('\n');
-        reply =
-            '$firstName\'s next pending dose is ${next.medication.brand} ${next.medication.strength} at ${next.time} (${next.periodLabel}).\n\nRemaining today:\n$remainingList';
-      } else if (todaySlots.isNotEmpty) {
-        reply =
-            'All ${todaySlots.length} scheduled doses for $firstName today are already marked complete! Great adherence.';
-      } else {
-        reply =
-            'No active medications are scheduled for $firstName yet. Scan a parchi to draft and confirm Subah, Dopahar & Raat reminders.';
-      }
+      careNav = careNav.copyWith(
+        nearbyPlaces: nearby.places,
+        placesSource: nearby.source,
+      );
       trace.add(
         AgentTraceEntry(
-          toolName: 'get_today_doses',
-          title: 'Local SQLite Dose Lookup',
-          inputSummary: 'profileId=${profile.id}',
+          toolName: 'find_nearby_care',
+          title: 'Nearby Open Care Finder',
+          inputSummary: '${careNav.specialistType} · $cityFallback',
           outputSummary:
-              '${pendingSlots.length} pending / ${todaySlots.length} total doses today',
-          durationMs: 2,
-          status: 'ok',
-        ),
-      );
-    } else if (offlineCareNav != null) {
-      reply =
-          'For these symptoms, consider consulting a ${offlineCareNav.specialistType} (not a diagnosis). I prepared possible tests to discuss, a Google Maps search for open clinics, and an English handover note for the doctor below. Please confirm with your doctor or pharmacist.';
-      trace.add(
-        AgentTraceEntry(
-          toolName: 'offline_care_navigation',
-          title: 'Offline Symptom Care Navigation',
-          inputSummary: 'Specialist: ${offlineCareNav.specialistType}',
-          outputSummary: 'Prepared Doctor Handover Note & Maps link',
-          durationMs: 2,
-          status: 'ok',
-        ),
-      );
-    } else {
-      final medNames = activeMeds.map((m) => '${m.brand} (${m.salt})').join(', ');
-      final allergyText =
-          profile.allergies.isEmpty ? 'None recorded' : profile.allergies.join(', ');
-      reply = wasCloudFailover
-          ? 'Cloud Gemini is temporarily unavailable (check GCP Billing / Vertex AI API on hecwa-ai), so I checked $firstName\'s local Sehat File.\n\n• Active medicines: ${medNames.isEmpty ? 'None' : medNames}\n• Known allergies: $allergyText\n• Pending doses today: ${pendingSlots.length}\n\nYou can also ask about the next dose, log BP/sugar readings (e.g. "sugar 195"), or download Offline Gemma 3 in Profile Settings.'
-          : 'Running offline from $firstName\'s local SQLite vault.\n\n• Active medicines: ${medNames.isEmpty ? 'None' : medNames}\n• Known allergies: $allergyText\n• Pending doses today: ${pendingSlots.length}\n\nFor full conversational AI offline, download Gemma 3 270M in Profile Settings.';
-      trace.add(
-        AgentTraceEntry(
-          toolName: 'get_profile_context',
-          title: 'Local SQLite Family Context',
-          inputSummary: 'profileId=${profile.id}',
-          outputSummary:
-              '${activeMeds.length} active meds · ${pendingSlots.length} pending doses',
-          durationMs: 2,
+              '${nearby.places.length} option(s) via ${nearby.source}',
+          durationMs: DateTime.now().millisecondsSinceEpoch - tPlaces,
           status: 'ok',
         ),
       );
@@ -502,16 +747,21 @@ STRICT RULES:
     return AssistantMessage(
       id: msgId,
       role: 'model',
-      text: reply,
+      text: replyText,
       timestamp: now,
-      engineMode: 'offline_sqlite',
-      vitalLogged: vitalFromText,
-      careNavigation: offlineCareNav,
+      engineMode: 'cloud_gemini',
+      vitalLogged: effectiveVital,
+      careNavigation: careNav,
       trace: trace,
+      memorySavedNotice: combinedNotice,
+      pendingMemoryConsent: pendingMemoryConsent,
+      mutatedProfiles: executedTools.any((t) => t.mutatedProfiles),
+      mutatedMedications: executedTools.any((t) => t.mutatedMedications),
+      mutatedDoses: executedTools.any((t) => t.mutatedDoses),
     );
   }
 
-  Future<VitalLoggedSummary?> _tryLogOfflineVitalFromMessage({
+  Future<VitalLoggedSummary?> _tryLogVitalFromMessage({
     required String message,
     required FamilyProfile profile,
     required List<VitalRecord> existingVitals,
@@ -530,14 +780,14 @@ STRICT RULES:
       final dia = double.tryParse(bpMatch.group(2)!);
       if (sys != null && dia != null) {
         final rec = VitalRecord(
-          id: 'vital_off_${const Uuid().v4().substring(0, 8)}',
+          id: HecwaId.prefixed('vital_off'),
           profileId: profile.id,
           type: 'bp',
           value: sys,
           secondaryValue: dia,
           unit: 'mmHg',
           source: 'chat',
-          note: 'Logged via Sehat Assistant',
+          note: 'Logged via Hecwa Assistant',
           takenAt: now,
           updatedAt: now,
         );
@@ -569,13 +819,13 @@ STRICT RULES:
       if (nums.isNotEmpty) {
         final latestVal = nums.last;
         final rec = VitalRecord(
-          id: 'vital_off_${const Uuid().v4().substring(0, 8)}',
+          id: HecwaId.prefixed('vital_off'),
           profileId: profile.id,
           type: 'sugar',
           value: latestVal,
           unit: 'mg/dL',
           source: 'chat',
-          note: 'Logged via Sehat Assistant',
+          note: 'Logged via Hecwa Assistant',
           takenAt: now,
           updatedAt: now,
         );
@@ -596,13 +846,24 @@ STRICT RULES:
     return null;
   }
 
-  CareNavigationData? _maybeBuildOfflineCareNav({
+  CareNavigationData? _maybeBuildCareNav({
     required String message,
     required FamilyProfile profile,
     required List<MedicationRecord> activeMeds,
     required String cityFallback,
   }) {
     final lower = message.toLowerCase();
+    // Only attach a clinic/specialist referral card when the user explicitly
+    // asks for a doctor/clinic/specialist OR describes persistent/multi-day/severe
+    // symptoms — NEVER hijack everyday mild headaches or OTC questions.
+    final asksForDoctorOrClinic = RegExp(
+      r'\b(clinic|hospital|specialist|doctor|near\s+me|nearby|appointment|which\s+doctor)\b',
+    ).hasMatch(lower);
+    final isPersistentOrSevere = RegExp(
+      r'\b(\d+\s*days?|weeks?|persistent|severe|worsening|unbearable|chronic|not\s+going\s+away)\b',
+    ).hasMatch(lower);
+    if (!asksForDoctorOrClinic && !isPersistentOrSevere) return null;
+
     String? specialist;
     List<String> labs = const [];
 
@@ -611,18 +872,25 @@ STRICT RULES:
         lower.contains('knee') ||
         lower.contains('kamar')) {
       specialist = 'Orthopedic Specialist / General Physician';
-      labs = const ['Vitamin D', 'CBC', 'Serum Calcium / ESR (discuss with doctor)'];
+      labs = const [
+        'Vitamin D',
+        'CBC',
+        'Serum Calcium / ESR (discuss with doctor)',
+      ];
     } else if (lower.contains('stomach') ||
         lower.contains('acid') ||
         lower.contains('gastric') ||
         lower.contains('pet mein dard')) {
       specialist = 'Gastroenterologist / General Physician';
-      labs = const ['LFT', 'H. Pylori test', 'Abdominal Ultrasound (if advised)'];
-    } else if (lower.contains('clinic') ||
-        lower.contains('specialist') ||
-        lower.contains('doctor') ||
+      labs = const [
+        'LFT',
+        'H. Pylori test',
+        'Abdominal Ultrasound (if advised)',
+      ];
+    } else if (asksForDoctorOrClinic ||
         lower.contains('pain') ||
         lower.contains('fever') ||
+        lower.contains('headache') ||
         lower.contains('dard')) {
       specialist = 'General Physician (Internal Medicine)';
       labs = const ['CBC', 'Fasting Blood Sugar', 'Routine Checkup'];
@@ -637,7 +905,9 @@ STRICT RULES:
     );
     final medsStr = activeMeds.isEmpty
         ? 'None'
-        : activeMeds.map((m) => '${m.brand} (${m.salt} ${m.strength})').join(', ');
+        : activeMeds
+              .map((m) => '${m.brand} (${m.salt} ${m.strength})')
+              .join(', ');
     final handover =
         'Patient: ${profile.name} (${profile.age}y, ${profile.gender})\n'
         'Conditions: ${profile.conditions.isEmpty ? 'None' : profile.conditions.join(', ')}\n'
@@ -668,11 +938,5 @@ final aiAgentRouterProvider = Provider<AiAgentRouter>((ref) {
     localDb: ref.watch(localDbProvider),
     syncService: ref.watch(syncServiceProvider),
     placesService: ref.watch(placesServiceProvider),
-    localGemmaRunner: ({required systemInstruction, required userPrompt}) => ref
-        .read(localGemmaProvider.notifier)
-        .runOfflineInference(
-          systemInstruction: systemInstruction,
-          userPrompt: userPrompt,
-        ),
   );
 });

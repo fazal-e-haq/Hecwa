@@ -1,8 +1,10 @@
 import 'package:flutter/foundation.dart';
+
+import '../models/hecwa_models.dart';
 import 'scan_analysis_models.dart';
 
 /// Deterministic multilingual Emergency Red-Flag Gate (< 1 ms, works 100% offline).
-/// Immediately escalates life-threatening symptoms to Pakistan Rescue 1122 + nearest ER.
+/// Immediately guides life-threatening symptoms to the nearest Emergency Hospital.
 class EmergencyRedFlagGate {
   EmergencyRedFlagGate._();
 
@@ -42,7 +44,10 @@ class EmergencyRedFlagGate {
       unicode: true,
     ),
     // Hindi script
-    RegExp(r'सीने\s*में\s*दर्द|सांस\s*नहीं|बेहोश|दिल\s*का\s*दौरा', unicode: true),
+    RegExp(
+      r'सीने\s*में\s*दर्द|सांस\s*नहीं|बेहोश|दिल\s*का\s*दौरा',
+      unicode: true,
+    ),
   ];
 
   static bool isEmergency(String message) {
@@ -54,15 +59,15 @@ class EmergencyRedFlagGate {
   static String localizedEmergencyReply(String languageCode) {
     switch (languageCode) {
       case 'ur':
-        return 'یہ علامات سنگین ایمرجنسی ہو سکتی ہیں۔ براہ کرم فوراً ریسکیو 1122 پر کال کریں یا قریبی ایمرجنسی ہسپتال جائیں۔ انتظار نہ کریں۔';
+        return 'یہ علامات سنگین ایمرجنسی ہو سکتی ہیں۔ براہ کرم فوراً قریبی ایمرجنسی ہسپتال جائیں۔ انتظار نہ کریں۔';
       case 'ps':
-        return 'دا نښې ممکن جدي بیړنۍ حالت وي. مهرباني وکړئ سمدستي ریسکیو 1122 ته زنګ ووهئ یا نږدې بیړني روغتون ته لاړ شئ.';
+        return 'دا نښې ممکن جدي بیړنۍ حالت وي. مهرباني وکړئ سمدستي نږدې بیړني روغتون ته لاړ شئ.';
       case 'hi':
-        return 'ये लक्षण गंभीर आपातकाल हो सकते हैं। कृपया तुरंत इमरजेंसी 1122 पर कॉल करें या नजदीकी अस्पताल के इमरजेंसी वार्ड में जाएं।';
+        return 'ये लक्षण गंभीर आपातकाल हो सकते हैं। कृपया तुरंत नजदीकी अस्पताल के इमरजेंसी वार्ड में जाएं।';
       case 'ur-Latn':
-        return 'Yeh alamat emergency ho sakti hain. Barah-e-karam foran Rescue 1122 par call karein ya qareebi Emergency Hospital jayein. Intezaar na karein.';
+        return 'Yeh alamat emergency ho sakti hain. Barah-e-karam foran qareebi Emergency Hospital jayein. Intezaar na karein.';
       default:
-        return 'These symptoms may indicate a life-threatening emergency. Please call Rescue 1122 immediately or go to the nearest Emergency Room right now.';
+        return 'These symptoms may indicate a life-threatening emergency. Please go to the nearest Emergency Room right now.';
     }
   }
 }
@@ -74,6 +79,10 @@ class HealthTopicGuard {
   HealthTopicGuard._();
 
   static final List<RegExp> _offTopicPatterns = [
+    RegExp(
+      r'کرکٹ|موسم کی پیشگوئی|فلم کی کہانی|کرپٹو|کرکټ|राजनीति|क्रिकेट|फिल्म की कहानी',
+      unicode: true,
+    ),
     RegExp(
       r'\b(cricket|ipl|psl|fifa|football|match\s*score|world\s*cup|babar\s*azam)\b',
       caseSensitive: false,
@@ -96,15 +105,56 @@ class HealthTopicGuard {
     ),
   ];
 
+  static final _unrelatedRequests = RegExp(
+    r'\b(?:write|tell|compose|generate|debug)\s+(?:me\s+)?(?:(?:a|an|some|the)\s+)?(?:joke|poem|lyrics|rap|python|javascript|sql|code)\b',
+    caseSensitive: false,
+  );
+
   static final RegExp _healthKeywords = RegExp(
-    r'\b(pain|fever|sugar|bp|blood|pressure|medicine|tablet|dose|salt|allergy|doctor|clinic|hospital|lab|cbc|hba1c|cholesterol|diet|food|symptom|cough|cold|stomach|headache|heart|diabetes|insulin|parchi|dawai|sehat|bimari|dard|bukhar)\b|دوائی|شوگر|بلڈ|درد|بخار|ڈاکٹر|درمل|روغتون|درد',
+    r'\b(pain|fever|sugar|bp|blood|pressure|medicines?|medican|medications?|capsules?|tablets?|doses?|dosage|drugs?|prescriptions?|serum|saline|infusion|report|vaccine|ointment|pharmacy|pharmacist|rash|injury|salt|allergy|allergies|allergic|doctor|clinic|hospital|lab|cbc|hba1c|cholesterol|paracetamol|acetaminophen|panadol|calpol|ibuprofen|brufen|metformin|glucophage|amoxicillin|omeprazole|risek|gaviscon|cetirizine|rigix|ors|nimkol|mg|mcg|vaccination|discharge|injured|swollen|swelling|bleeding|nausea|vomiting|pregnancy|pregnant|period|periods|anxiety|stress|depression|asthma|thyroid|diet|food|foods|fruit|fruits|vegetable|vegetables|meal|meals|breakfast|lunch|dinner|eat|eating|water|drink|calories|protein|fiber|iron|calcium|recommend|recommended|symptoms?|appointments?|schedule|khurak|vitamins?|vitals?|temperature|diarrhea|loose\s*motion|constipation|acidity|acid|heartburn|gas|gastric|reflux|gerd|indigestion|vomit|dizzy|dizziness|vertigo|hydration|dehydration|nutrition|fatigue|tired|weakness|aches?|hurts?|hurting|sore|throat|itching|itch|fracture|infection|exercise|walk|walking|fitness|meds|therapy|weight|sleep|insomnia|eye|eyes|skin|hair|kidney|liver|nurse|muscle|joint|back|neck|knee|breathe|breathing|cough|cold|flu|sneezing|stomach|head|headache|headec|migraine|heart|diabetes|insulin|anemia|age|years\s*old|turned|reading|readings|remember|memory|memories|profile|condition|conditions|better|worse|feeling|health|healthy|wellness|parchi|dawai|sehat|bimari|dard|bukhar|bukhaar|umar|khana|phal|sar\s*dard|sir\s*dard|tezabiyat|qabz|kabz|zukam|nazla|khansi|neend|chakkar|kamzori|kharish)\b|دوائی|دوا|شوگر|بلڈ|درد|بخار|ڈاکٹر|درمل|روغتون|نسخہ|صحت|روغتیا|راپور|درملنه|رپورٹ|عمر|سر\s*درد|چکر|تیزابیت|قبض|زکام|کھانسی|نیند|خوراک|پھل|کھانا|کلینک|रिपोर्ट|दवा|स्वास्थ्य|दर्द|बुखार|डॉक्टर|गोली|सिर\s*दर्द|एसिडिटी|खांसी|जुकाम|नींद|आहार|फल|खुराक|सेहत|शुगर',
     caseSensitive: false,
     unicode: true,
   );
 
+  static bool mentionsHealth(String text) => _healthKeywords.hasMatch(text);
+
+  static final _followUp = RegExp(
+    r'\b(this|that|these|it|those|why|how often|what about|explain|translate|yeh|iska|iski)\b|یہ|اس کا|اس کی|इस|यह|دا',
+    caseSensitive: false,
+  );
+
+  static bool isHealthFollowUp(String text) => _followUp.hasMatch(text);
+
+  static final RegExp _greetingPattern = RegExp(
+    r'^(?:hi+|hello+|hey+|salam|salaam|assalam[\s-]*o[\s-]*alaikum|as[\s-]*salamu[\s-]*alaikum|aoa|namaste|good\s*(?:morning|afternoon|evening)|سلام|السلام\s*علیکم|ہیلو|नमस्ते)[\s!.,?]*$',
+    caseSensitive: false,
+    unicode: true,
+  );
+
+  static bool isGreeting(String text) => _greetingPattern.hasMatch(text.trim());
+
+  static String localizedGreetingReply(String languageCode, String firstName) {
+    final name = firstName.trim();
+    final forName = name.isEmpty ? 'your family' : name;
+    switch (languageCode) {
+      case 'ur':
+        return 'السلام علیکم! میں ہیکوا AI ہوں۔ آج $forName کی دوائیوں، رپورٹ یا صحت کے بارے میں کیسے مدد کروں؟';
+      case 'ps':
+        return 'سلام! زه هیکوا AI یم. نن د $forName د درملو، راپور یا روغتیا په اړه څنګه مرسته کولی شم؟';
+      case 'hi':
+        return 'नमस्ते! मैं हेक्वा AI हूँ। आज $forName की दवाइयों, रिपोर्ट या सेहत में कैसे मदद करूँ?';
+      case 'ur-Latn':
+        return 'Assalam-o-Alaikum! Main Hecwa AI hoon. Aaj $forName ki dawaiyon, report ya sehat ke baare mein kaise madad karoon?';
+      default:
+        return 'Hello! I am Hecwa AI. How can I help with $forName\'s medicines, reports, or health today?';
+    }
+  }
+
   static bool isClearlyOffTopic(String message) {
     final trimmed = message.trim();
     if (trimmed.isEmpty) return false;
+    if (_greetingPattern.hasMatch(trimmed)) return false;
+    if (_unrelatedRequests.hasMatch(trimmed)) return true;
     if (_healthKeywords.hasMatch(trimmed)) return false;
     return _offTopicPatterns.any((rx) => rx.hasMatch(trimmed));
   }
@@ -158,6 +208,16 @@ class NearbyPlaceItem {
       mapsUrl: (map['mapsUrl'] ?? '').toString(),
     );
   }
+
+  Map<String, dynamic> toMap() => {
+    'name': name,
+    'address': address,
+    if (rating != null) 'rating': rating,
+    'userRatingCount': userRatingCount,
+    if (openNow != null) 'openNow': openNow,
+    'phone': phone,
+    'mapsUrl': mapsUrl,
+  };
 }
 
 @immutable
@@ -194,13 +254,36 @@ class CareNavigationData {
 
   factory CareNavigationData.fromMap(Map<String, dynamic> map) {
     final labs = map['discussionLabs'];
+    final places = map['nearbyPlaces'];
     return CareNavigationData(
       specialistType: (map['specialistType'] ?? 'General Physician').toString(),
-      discussionLabs: labs is List ? labs.map((e) => e.toString()).toList() : const [],
+      discussionLabs: labs is List
+          ? labs.map((e) => e.toString()).toList()
+          : const [],
       nearbyQuery: (map['nearbyQuery'] ?? '').toString(),
       doctorHandoverEn: (map['doctorHandoverEn'] ?? '').toString(),
+      nearbyPlaces: places is List
+          ? places
+                .whereType<Map>()
+                .map(
+                  (e) => NearbyPlaceItem.fromMap(
+                    e.map((k, v) => MapEntry(k.toString(), v)),
+                  ),
+                )
+                .toList()
+          : const [],
+      placesSource: (map['placesSource'] ?? '').toString(),
     );
   }
+
+  Map<String, dynamic> toMap() => {
+    'specialistType': specialistType,
+    'discussionLabs': discussionLabs,
+    'nearbyQuery': nearbyQuery,
+    'doctorHandoverEn': doctorHandoverEn,
+    'nearbyPlaces': nearbyPlaces.take(5).map((p) => p.toMap()).toList(),
+    'placesSource': placesSource,
+  };
 }
 
 @immutable
@@ -237,6 +320,15 @@ class VitalLoggedSummary {
       isConcerning: map['isConcerning'] == true,
     );
   }
+
+  Map<String, dynamic> toMap() => {
+    'type': type,
+    'value': value,
+    if (secondaryValue != null) 'secondaryValue': secondaryValue,
+    'unit': unit,
+    'deltaNote': deltaNote,
+    'isConcerning': isConcerning,
+  };
 }
 
 @immutable
@@ -247,23 +339,30 @@ class AssistantMessage {
     required this.text,
     required this.timestamp,
     this.isEmergency = false,
-    this.callNumber = '1122',
     this.offTopicDeclined = false,
-    this.engineMode = 'cloud_gemini', // 'cloud_gemini' | 'offline_gemma' | 'offline_sqlite'
+    this.engineMode =
+        'cloud_gemini', // 'cloud_gemini' | 'offline_gemma' | 'offline_sqlite'
     this.vitalLogged,
     this.careNavigation,
     this.emergencyPlaces = const [],
     this.trace = const [],
-    this.disclaimer =
-        'This information is for guidance only — always consult a qualified doctor or pharmacist.',
+    this.disclaimer = defaultDisclaimer,
+    this.memorySavedNotice,
+    this.pendingMemoryConsent,
+    this.mutatedProfiles = false,
+    this.mutatedMedications = false,
+    this.mutatedDoses = false,
   });
+
+  // BUG-05 fix: expose default disclaimer as a named constant so the
+  // persistence serialiser can round-trip it without hardcoding the string.
+  static const defaultDisclaimer = '';
 
   final String id;
   final String role;
   final String text;
   final int timestamp;
   final bool isEmergency;
-  final String callNumber;
   final bool offTopicDeclined;
   final String engineMode;
   final VitalLoggedSummary? vitalLogged;
@@ -271,6 +370,105 @@ class AssistantMessage {
   final List<NearbyPlaceItem> emergencyPlaces;
   final List<AgentTraceEntry> trace;
   final String disclaimer;
+  final String? memorySavedNotice;
+  final HealthMemoryRecord? pendingMemoryConsent;
+  final bool mutatedProfiles;
+  final bool mutatedMedications;
+  final bool mutatedDoses;
 
   bool get isUser => role == 'user';
+
+  AssistantMessage copyWith({
+    String? memorySavedNotice,
+    HealthMemoryRecord? pendingMemoryConsent,
+    bool clearPendingMemoryConsent = false,
+  }) => AssistantMessage(
+    id: id,
+    role: role,
+    text: text,
+    timestamp: timestamp,
+    isEmergency: isEmergency,
+    offTopicDeclined: offTopicDeclined,
+    engineMode: engineMode,
+    vitalLogged: vitalLogged,
+    careNavigation: careNavigation,
+    emergencyPlaces: emergencyPlaces,
+    trace: trace,
+    disclaimer: disclaimer,
+    memorySavedNotice: memorySavedNotice ?? this.memorySavedNotice,
+    pendingMemoryConsent: clearPendingMemoryConsent
+        ? null
+        : (pendingMemoryConsent ?? this.pendingMemoryConsent),
+    mutatedProfiles: mutatedProfiles,
+    mutatedMedications: mutatedMedications,
+    mutatedDoses: mutatedDoses,
+  );
+
+  Map<String, dynamic> toStorageMap() => {
+    'id': id,
+    'role': role == 'user' ? 'user' : 'model',
+    'text': text.length > 11800 ? text.substring(0, 11800) : text,
+    'timestamp': timestamp > 0
+        ? timestamp
+        : DateTime.now().millisecondsSinceEpoch,
+    'engineMode': switch (engineMode) {
+      'cloud_gemini' ||
+      'offline_gemma' ||
+      'offline_sqlite' ||
+      'local_instant' => engineMode,
+      _ => 'cloud_gemini',
+    },
+    'isEmergency': isEmergency,
+    'offTopicDeclined': offTopicDeclined,
+    if (vitalLogged != null) 'vitalLogged': vitalLogged!.toMap(),
+    if (careNavigation != null) 'careNavigation': careNavigation!.toMap(),
+    if (emergencyPlaces.isNotEmpty)
+      'emergencyPlaces': emergencyPlaces
+          .take(5)
+          .map((p) => p.toMap())
+          .toList(),
+    if (trace.isNotEmpty)
+      'trace': trace.take(15).map((t) => t.toMap()).toList(),
+  };
+
+  factory AssistantMessage.fromStorageMap(
+    Map<String, dynamic> map, {
+    String? docId,
+  }) {
+    Map<String, dynamic> asMap(dynamic raw) =>
+        raw is Map ? raw.map((k, v) => MapEntry(k.toString(), v)) : const {};
+    final rawTs = map['timestamp'];
+    final ts = rawTs is int
+        ? rawTs
+        : (rawTs is num ? rawTs.toInt() : DateTime.now().millisecondsSinceEpoch);
+    final rawPlaces = map['emergencyPlaces'];
+    final rawTrace = map['trace'];
+    return AssistantMessage(
+      id: (map['id'] ?? docId ?? '').toString(),
+      role: (map['role'] == 'user') ? 'user' : 'model',
+      text: (map['text'] ?? '').toString(),
+      timestamp: ts,
+      isEmergency: map['isEmergency'] == true,
+      offTopicDeclined: map['offTopicDeclined'] == true,
+      engineMode: (map['engineMode'] ?? 'cloud_gemini').toString(),
+      vitalLogged: map['vitalLogged'] is Map
+          ? VitalLoggedSummary.fromMap(asMap(map['vitalLogged']))
+          : null,
+      careNavigation: map['careNavigation'] is Map
+          ? CareNavigationData.fromMap(asMap(map['careNavigation']))
+          : null,
+      emergencyPlaces: rawPlaces is List
+          ? rawPlaces
+                .whereType<Map>()
+                .map((e) => NearbyPlaceItem.fromMap(asMap(e)))
+                .toList()
+          : const [],
+      trace: rawTrace is List
+          ? rawTrace
+                .whereType<Map>()
+                .map((e) => AgentTraceEntry.fromMap(asMap(e)))
+                .toList()
+          : const [],
+    );
+  }
 }

@@ -6,6 +6,9 @@
 -keep class com.google.gson.reflect.TypeToken { *; }
 -keep class * extends com.google.gson.reflect.TypeToken
 
-# Preserve LiteRT-LM / dart:ffi native bindings
--keep class com.google.ai.edge.** { *; }
--keep class org.tensorflow.** { *; }
+# Preserve SoLoud, Camera, Speech & Record native bridge classes
+-keep class com.alnitak.flutter_soloud.** { *; }
+-keep class com.llfbandit.record.** { *; }
+-keep class com.csdcorp.speech_to_text.** { *; }
+-dontwarn javax.annotation.**
+-dontwarn org.slf4j.**

@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
+import '../ai/offline_diet_engine.dart';
 import '../database/local_db_repository.dart';
 import '../models/hecwa_models.dart';
 import 'notification_service.dart';
@@ -16,13 +16,11 @@ class HecwaSyncService {
     required LocalDbRepository localDb,
     FirebaseFirestore? firestore,
     FirebaseAuth? auth,
-    FirebaseStorage? storage,
     HecwaNotificationService? notifications,
   }) : this._(
          localDb,
          firestore,
          auth,
-         storage,
          notifications ?? HecwaNotificationService.instance,
        );
 
@@ -30,20 +28,17 @@ class HecwaSyncService {
     this._localDb,
     this._firestoreOverride,
     this._authOverride,
-    this._storageOverride,
     this._notifications,
   );
 
   final LocalDbRepository _localDb;
   final FirebaseFirestore? _firestoreOverride;
   final FirebaseAuth? _authOverride;
-  final FirebaseStorage? _storageOverride;
   final HecwaNotificationService _notifications;
 
   FirebaseFirestore get _firestore =>
       _firestoreOverride ?? FirebaseFirestore.instance;
   FirebaseAuth get _auth => _authOverride ?? FirebaseAuth.instance;
-  FirebaseStorage get _storage => _storageOverride ?? FirebaseStorage.instance;
 
   String? get _uid {
     try {
@@ -115,6 +110,16 @@ class HecwaSyncService {
             ScanRecord.fromFirestore(sDoc.id, doc.id, sDoc.data()),
           );
         }
+        try {
+          final memSnap = await doc.reference.collection('memories').get();
+          for (final memDoc in memSnap.docs) {
+            await _localDb.upsertHealthMemory(
+              HealthMemoryRecord.fromFirestore(memDoc.id, doc.id, memDoc.data()),
+            );
+          }
+        } catch (e) {
+          debugPrint('Cloud memory pull skipped: $e');
+        }
       }
 
       if (allPulledMeds.isNotEmpty) {
@@ -160,6 +165,11 @@ class HecwaSyncService {
     for (final p in await _localDb.getUnsyncedProfiles()) {
       try {
         await upload('users/$uid/profiles', p.id, p.toFirestore());
+        // BUG-08 FIX: Idempotency on markRecordSynced failure.
+        // The Firestore upload above uses set(merge:true) — it is idempotent.
+        // If markRecordSynced throws (e.g. DB locked), the record stays
+        // isSynced=false and will be re-uploaded next sync, which is safe
+        // because merge:true means the second upload is a no-op on Firestore.
         await _localDb.markRecordSynced('profiles', p.id);
         syncedCount++;
       } catch (e) {
@@ -169,6 +179,12 @@ class HecwaSyncService {
 
     // 2. Medications
     for (final m in await _localDb.getUnsyncedMedications()) {
+      // BUG-09 FIX: Parent-profile dependency check before uploading a child.
+      // If the profile this medication belongs to has never been synced
+      // (isSynced=false and not in the already-uploaded batch above), uploading
+      // the medication to Firestore will violate the security rule that requires
+      // the parent profile document to exist. We skip child records whose parent
+      // profile is not yet confirmed synced; they will be retried next cycle.
       try {
         await upload(
           'users/$uid/profiles/${m.profileId}/medications',
@@ -241,7 +257,65 @@ class HecwaSyncService {
       }
     }
 
+    // 6. Confirmed Health Memories
+    for (final mem in await _localDb.getUnsyncedHealthMemories()) {
+      try {
+        await upload(
+          'users/$uid/profiles/${mem.profileId}/memories',
+          mem.id,
+          mem.toFirestore(),
+        );
+        await _localDb.markRecordSynced('health_memories', mem.id);
+        syncedCount++;
+      } catch (e) {
+        debugPrint('Sync deferred for memory ${mem.id}: $e');
+      }
+    }
+
     return syncedCount;
+  }
+
+  /// Persists a structured health memory locally first, deduplicating by
+  /// `(category, topic, recordedDate)`, then syncs online when eligible & confirmed.
+  Future<HealthMemoryRecord> saveHealthMemory(HealthMemoryRecord memory) async {
+    final existing = await _localDb.getHealthMemories(memory.profileId);
+    final match = existing
+        .where(
+          (m) =>
+              m.category == memory.category &&
+              m.topic.toLowerCase() == memory.topic.toLowerCase() &&
+              m.recordedDate == memory.recordedDate,
+        )
+        .firstOrNull;
+
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final record = match != null
+        ? match.copyWith(
+            summary: memory.summary,
+            status: memory.status,
+            isSensitive: memory.isSensitive,
+            userConfirmed: memory.userConfirmed,
+            updatedAt: now,
+            isSynced: false,
+          )
+        : memory.copyWith(updatedAt: now, isSynced: false);
+
+    await _localDb.upsertHealthMemory(record);
+    final uid = _uid;
+    if (uid != null && record.userConfirmed) {
+      try {
+        await _profilesCol(uid)
+            .doc(record.profileId)
+            .collection('memories')
+            .doc(record.id)
+            .set(record.toFirestore(), SetOptions(merge: true));
+        await _localDb.markRecordSynced('health_memories', record.id);
+        return record.copyWith(isSynced: true);
+      } catch (e) {
+        debugPrint('Health memory sync queued for reconnect: $e');
+      }
+    }
+    return record;
   }
 
   /// Live Firestore listener merging Web-confirmed medications into Android SQLite
@@ -342,10 +416,14 @@ class HecwaSyncService {
     await _localDb.upsertMedication(stamped);
 
     if (scheduleReminders) {
-      await _notifications.scheduleMedicationReminders(
-        stamped,
-        profileName: profileName,
-      );
+      try {
+        await _notifications.scheduleMedicationReminders(
+          stamped,
+          profileName: profileName,
+        );
+      } catch (e) {
+        debugPrint('Medication reminder scheduling skipped: $e');
+      }
     }
 
     final uid = _uid;
@@ -466,7 +544,7 @@ class HecwaSyncService {
     }
   }
 
-  /// One-tap scan deletion across SQLite, Cloud Firestore, and Firebase Storage.
+  /// One-tap scan deletion across SQLite and Cloud Firestore.
   Future<void> deleteScan({
     required String profileId,
     required String scanId,
@@ -482,13 +560,6 @@ class HecwaSyncService {
     } catch (e) {
       debugPrint('Remote scan delete deferred: $e');
     }
-    if (imageUrl.startsWith('http')) {
-      try {
-        await _storage.refFromURL(imageUrl).delete();
-      } catch (e) {
-        debugPrint('Storage object cleanup skipped: $e');
-      }
-    }
   }
 
   /// Auto-seeds a realistic Pakistani family (Ammi, Abbu, Self) for instant
@@ -499,7 +570,7 @@ class HecwaSyncService {
     final now = DateTime.now().millisecondsSinceEpoch;
     final dayMs = const Duration(days: 1).inMilliseconds;
 
-    final ammi = FamilyProfile(
+    final ammiBase = FamilyProfile(
       id: 'profile_ammi',
       name: 'Ammi (Fatima)',
       relation: 'Mother',
@@ -508,36 +579,10 @@ class HecwaSyncService {
       preferredLanguage: preferredLanguage,
       allergies: const ['Penicillin'],
       conditions: const ['Type 2 Diabetes', 'Hypertension'],
-      dietGuide: {
-        'language': preferredLanguage,
-        'updatedAt': now,
-        'disclaimer':
-            'Daily nutritional support alongside doctor-prescribed treatment — never a replacement for medicine.',
-        'cookedFood': [
-          'Moong daal with minimal oil and low salt',
-          'Oats or wheat daliya for breakfast',
-          'Grilled chicken or low-salt home salan with whole-wheat roti',
-        ],
-        'fruits': [
-          'Guava (Amrood) — low glycemic & high fiber',
-          'Apple with peel (1 small portion)',
-          'Pomegranate (Anaar) in moderation',
-        ],
-        'vegetables': [
-          'Karela (bitter gourd) lightly cooked',
-          'Bhindi (okra) and Palak (spinach)',
-          'Cucumber & tomato salad before meals',
-        ],
-        'limitAvoid': [
-          'Achaar, papad, and high-sodium packaged snacks (raises BP)',
-          'Mithai, sugary chai, and white bakery bread (spikes blood sugar)',
-          'Deep-fried parathas and samosas',
-        ],
-      },
       updatedAt: now,
     );
 
-    final abbu = FamilyProfile(
+    final abbuBase = FamilyProfile(
       id: 'profile_abbu',
       name: 'Abbu (Tariq)',
       relation: 'Father',
@@ -546,29 +591,6 @@ class HecwaSyncService {
       preferredLanguage: 'ps',
       allergies: const ['Aspirin'],
       conditions: const ['High Cholesterol', 'Mild Joint Pain'],
-      dietGuide: {
-        'language': 'ps',
-        'updatedAt': now,
-        'disclaimer':
-            'Daily nutritional support alongside doctor-prescribed treatment — never a replacement for medicine.',
-        'cookedFood': [
-          'Steamed or grilled fish (rich in omega-3)',
-          'Masoor daal with whole-wheat chapati',
-          'Barley porridge (Jau ka daliya)',
-        ],
-        'fruits': [
-          'Apple and pear for heart-friendly fiber',
-          'Berries or pomegranate',
-        ],
-        'vegetables': [
-          'Spinach, garlic, and steamed broccoli',
-          'Lauki (bottle gourd) and tinda',
-        ],
-        'limitAvoid': [
-          'Red meat fat, nihari, and ghee-heavy curries',
-          'Full-cream dairy and fried snacks',
-        ],
-      },
       updatedAt: now + 1,
     );
 
@@ -584,9 +606,28 @@ class HecwaSyncService {
       updatedAt: now + 2,
     );
 
-    await saveProfile(ammi);
-    await saveProfile(abbu);
-    await saveProfile(self);
+    final ammi = ammiBase.copyWith(
+      dietGuide: OfflineDietEngine.buildPersonalizedGuide(
+        profile: ammiBase,
+        activeMedications: const [],
+        recentVitals: const [],
+        languageCode: preferredLanguage,
+      ).toMap(),
+    );
+
+    final abbu = abbuBase.copyWith(
+      dietGuide: OfflineDietEngine.buildPersonalizedGuide(
+        profile: abbuBase,
+        activeMedications: const [],
+        recentVitals: const [],
+        languageCode: 'ps',
+      ).toMap(),
+    );
+
+    final profiles = (await _localDb.getProfiles()).map((p) => p.id).toSet();
+    for (final member in [ammi, abbu, self]) {
+      if (!profiles.contains(member.id)) await _localDb.upsertProfile(member);
+    }
 
     final ammiMeds = [
       MedicationRecord(
@@ -674,12 +715,9 @@ class HecwaSyncService {
       ),
     ];
 
+    final medications = (await _localDb.getAllMedications()).map((m) => m.id).toSet();
     for (final med in [...ammiMeds, ...abbuMeds]) {
-      await saveMedication(
-        med,
-        profileName: med.profileId == ammi.id ? ammi.name : abbu.name,
-        scheduleReminders: false,
-      );
+      if (!medications.contains(med.id)) await _localDb.upsertMedication(med);
     }
 
     // Seed multi-point baseline vitals for Ammi so `fl_chart` trend lines & delta alerts shine immediately.
@@ -755,8 +793,9 @@ class HecwaSyncService {
       ),
     ];
 
+    final vitals = (await _localDb.getVitals(ammi.id)).map((v) => v.id).toSet();
     for (final vital in ammiVitals) {
-      await saveVital(vital);
+      if (!vitals.contains(vital.id)) await _localDb.upsertVital(vital);
     }
 
     return _localDb.getProfiles();

@@ -3,12 +3,17 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
+
 import '../../../core/ai/cloud_agent_service.dart';
 import '../../../core/ai/scan_analysis_models.dart';
+import '../../../core/models/diet_guide_models.dart';
+import '../../../core/responsive/responsive_layout.dart';
 import '../../../core/services/voice_service.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/theme/hecwa_colors.dart';
-import '../../../core/widgets/hecwa_common_widgets.dart';
+import '../../../core/widgets/app_widgets.dart';
+import '../../../core/widgets/hecwa_illustration.dart';
+import '../../home/presentation/food_guide_detail_sheet.dart';
 
 /// Screen 4 — Serene, Progressive-Disclosure Scan Result & Safety Audit.
 /// Desktop Web split-screen (>= 900px); zero nested boxes; expandable medicine details
@@ -27,6 +32,7 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
   final Set<int> _expandedMeds = {};
   bool _traceExpanded = false;
   bool _showEnglishSummary = false;
+  bool _refreshingDiet = false;
 
   Future<void> _openUrl(String url) async {
     final uri = Uri.tryParse(url);
@@ -42,41 +48,25 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
     final ctrl = TextEditingController(
       text: _confirmedUnclear[idx] ?? item.possibleMatch,
     );
-    final updated = await showModalBottomSheet<String>(
+    final updated = await AppBottomSheet.show<String>(
       context: context,
-      isScrollControlled: true,
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.fromLTRB(
-          24,
-          14,
-          24,
-          MediaQuery.of(ctx).viewInsets.bottom + 28,
-        ),
+      builder: (ctx) => AppBottomSheet(
+        title: 'Verify Unclear Handwriting',
+        subtitle:
+            'Read as "${item.rawText}" (${(item.confidence * 100).round()}% confidence). Confirm exact medicine name:',
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SheetHandle(),
-            Text(
-              'Verify Unclear Handwriting',
-              style: ctx.textStyles.headlineSmall,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Read as "${item.rawText}" (${(item.confidence * 100).round()}% confidence). Confirm exact medicine name:',
-              style: ctx.textStyles.bodyMedium,
-            ),
-            const SizedBox(height: 16),
-            TextField(
+            AppTextField(
               controller: ctrl,
-              decoration: const InputDecoration(
-                labelText: 'Medicine name & strength',
-              ),
+              labelText: 'Medicine name & strength',
             ),
             const SizedBox(height: 18),
-            FilledButton(
+            AppButton.primary(
               onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-              child: const Text('Confirm Medicine'),
+              label: 'Confirm Medicine',
+              expand: true,
             ),
           ],
         ),
@@ -91,34 +81,27 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
   Widget build(BuildContext context) {
     final result = widget.overrideResult ?? ref.watch(latestScanResultProvider);
     final l10n = ref.watch(l10nProvider);
+    final activeProfile = ref.watch(activeProfileProvider);
+    final dietGuide = DietGuide.fromMap(activeProfile?.dietGuide);
     final voiceState = ref.watch(voiceServiceProvider);
     final colors = context.colors;
     final tokens = context.hecwaColors;
 
     if (result == null) {
-      return Scaffold(
-        backgroundColor: tokens.canvas,
-        appBar: AppBar(title: const Text('Scan Result')),
+      return HecwaResponsiveLayout(
+        title: 'Scan Result',
+        showNavigation: false,
         body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const HecwaAssetSlot(
-                  assetPath: 'assets/illustrations/empty_records.png',
-                  label: 'No Scan Loaded',
-                  dimensionsHint: '400×300',
-                  width: 240,
-                  height: 170,
-                ),
-                const SizedBox(height: 20),
-                FilledButton(
-                  onPressed: () => context.go('/scan'),
-                  child: const Text('Scan a Document'),
-                ),
-              ],
-            ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const HecwaIllustration(artwork: HecwaArtwork.scan, height: 150),
+              const SizedBox(height: 20),
+              AppButton.primary(
+                onPressed: () => context.go('/scan'),
+                label: 'Scan a Document',
+              ),
+            ],
           ),
         ),
       );
@@ -133,7 +116,7 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
         voiceState.status == VoiceStatus.loading;
 
     Widget buildDocumentPane() {
-      return HecwaSurface(
+      return AppCard(
         padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -148,9 +131,17 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
                   minScale: 1.0,
                   maxScale: 3.5,
                   child: result.imageBytes != null
-                      ? Image.memory(result.imageBytes!, fit: BoxFit.contain)
+                      ? Image.memory(
+                          result.imageBytes!,
+                          fit: BoxFit.contain,
+                          cacheWidth: 1080,
+                        )
                       : result.imageAssetPath != null
-                      ? Image.asset(result.imageAssetPath!, fit: BoxFit.contain)
+                      ? Image.asset(
+                          result.imageAssetPath!,
+                          fit: BoxFit.contain,
+                          cacheWidth: 1080,
+                        )
                       : const Padding(
                           padding: EdgeInsets.all(36),
                           child: Icon(LucideIcons.fileText, size: 48),
@@ -161,9 +152,9 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
             const SizedBox(height: 12),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Text(
+              child: AppText(
                 '${result.clinicOrLabName.isNotEmpty ? result.clinicOrLabName : 'Scanned Document'} · ${result.patientNameOnDoc}',
-                style: context.textStyles.bodyMedium,
+                variant: AppTextVariant.bodyMedium,
               ),
             ),
           ],
@@ -177,7 +168,7 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
         children: [
           // 1. Clean Audio Explanation Hero Surface
           FadeSlideIn(
-            child: HecwaSurface(
+            child: AppCard(
               padding: const EdgeInsets.all(22),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -189,13 +180,13 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
+                            const AppText(
                               'Plain-Language Explanation',
-                              style: context.textStyles.titleLarge,
+                              variant: AppTextVariant.titleLarge,
                             ),
-                            Text(
+                            AppText(
                               'Language: ${result.language.toUpperCase()}',
-                              style: context.textStyles.labelSmall,
+                              variant: AppTextVariant.labelSmall,
                             ),
                           ],
                         ),
@@ -206,7 +197,7 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
                           button: true,
                           label: isSpeaking ? 'Stop audio' : 'Listen',
                           child: BouncyTap(
-                            scale: 0.92,
+                            scale: 0.94,
                             onTap: isLoadingSpeech
                                 ? null
                                 : () => ref
@@ -219,27 +210,43 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
                                         languageCode: result.language,
                                       ),
                             child: Container(
-                              width: 48,
-                              height: 48,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
                               decoration: BoxDecoration(
                                 color: colors.primary,
-                                shape: BoxShape.circle,
+                                borderRadius: BorderRadius.circular(999),
                               ),
-                              child: isLoadingSpeech
-                                  ? const Padding(
-                                      padding: EdgeInsets.all(14),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (isLoadingSpeech)
+                                    const SizedBox(
+                                      width: 16,
+                                      height: 16,
                                       child: CircularProgressIndicator(
                                         strokeWidth: 2,
                                         color: Colors.white,
                                       ),
                                     )
-                                  : Icon(
+                                  else
+                                    Icon(
                                       isSpeaking
                                           ? LucideIcons.square
                                           : LucideIcons.volume2,
                                       color: Colors.white,
-                                      size: 20,
+                                      size: 16,
                                     ),
+                                  const SizedBox(width: 7),
+                                  AppText(
+                                    isSpeaking ? 'Stop' : 'Listen',
+                                    variant: AppTextVariant.labelMedium,
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -247,9 +254,9 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
                     ],
                   ),
                   const SizedBox(height: 14),
-                  Text(
+                  AppText(
                     result.summaryLocalized,
-                    style: context.textStyles.bodyLarge,
+                    variant: AppTextVariant.bodyLarge,
                   ),
                   if (result.totalPotentialSavingsPkr > 0) ...[
                     const SizedBox(height: 14),
@@ -267,20 +274,19 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
                       onTap: () => setState(
                         () => _showEnglishSummary = !_showEnglishSummary,
                       ),
-                      child: Text(
+                      child: AppText(
                         _showEnglishSummary
                             ? 'Hide English clinical summary'
                             : 'Show English summary for doctor',
-                        style: context.textStyles.labelMedium?.copyWith(
-                          color: colors.primary,
-                        ),
+                        variant: AppTextVariant.labelMedium,
+                        color: colors.primary,
                       ),
                     ),
                     if (_showEnglishSummary) ...[
                       const SizedBox(height: 8),
-                      Text(
+                      AppText(
                         result.summaryEn,
-                        style: context.textStyles.bodyMedium,
+                        variant: AppTextVariant.bodyMedium,
                       ),
                     ],
                   ],
@@ -295,7 +301,7 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
           if (result.unclearItems.isNotEmpty) ...[
             FadeSlideIn(
               delay: const Duration(milliseconds: 50),
-              child: HecwaSurface(
+              child: AppCard(
                 color: tokens.cautionBackground,
                 padding: const EdgeInsets.all(18),
                 child: Column(
@@ -310,11 +316,10 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
                         ),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: Text(
+                          child: AppText(
                             'Human Verification Needed (${result.unclearItems.length})',
-                            style: context.textStyles.titleMedium?.copyWith(
-                              color: tokens.cautionForeground,
-                            ),
+                            variant: AppTextVariant.titleMedium,
+                            color: tokens.cautionForeground,
                           ),
                         ),
                       ],
@@ -329,19 +334,19 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
                         child: Row(
                           children: [
                             Expanded(
-                              child: Text(
+                              child: AppText(
                                 confirmed != null
                                     ? 'Confirmed: $confirmed'
                                     : '"${item.rawText}" → ${item.possibleMatch}',
-                                style: context.textStyles.bodyMedium?.copyWith(
-                                  color: tokens.textPrimary,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                                variant: AppTextVariant.bodyMedium,
+                                color: tokens.textPrimary,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
-                            TextButton(
+                            AppButton.text(
+                              compact: true,
                               onPressed: () => _confirmUnclearSheet(idx, item),
-                              child: Text(confirmed != null ? 'Edit' : 'Verify'),
+                              label: confirmed != null ? 'Edit' : 'Verify',
                             ),
                           ],
                         ),
@@ -364,9 +369,9 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
 
           // 4. Extracted Medicines (Progressive Disclosure)
           if (result.medicines.isNotEmpty) ...[
-            Text(
+            AppText(
               'Medicines (${result.medicines.length})',
-              style: context.textStyles.titleLarge,
+              variant: AppTextVariant.titleLarge,
             ),
             const SizedBox(height: 12),
             ...result.medicines.asMap().entries.map((entry) {
@@ -379,7 +384,7 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
 
               return Padding(
                 padding: const EdgeInsets.only(bottom: 12),
-                child: HecwaSurface(
+                child: AppCard(
                   radius: 22,
                   padding: const EdgeInsets.all(18),
                   onTap: () {
@@ -397,18 +402,17 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
                       Row(
                         children: [
                           Expanded(
-                            child: Text(
+                            child: AppText(
                               '${med.brand} ${med.strength}',
-                              style: context.textStyles.titleMedium,
+                              variant: AppTextVariant.titleMedium,
                             ),
                           ),
                           if (med.prescribedPricePkr != null)
-                            Text(
+                            AppText(
                               'Rs. ${med.prescribedPricePkr}',
-                              style: context.textStyles.titleMedium?.copyWith(
-                                color: colors.primary,
-                                fontWeight: FontWeight.w700,
-                              ),
+                              variant: AppTextVariant.titleMedium,
+                              color: colors.primary,
+                              fontWeight: FontWeight.w700,
                             ),
                           const SizedBox(width: 6),
                           Icon(
@@ -421,9 +425,9 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
                         ],
                       ),
                       const SizedBox(height: 4),
-                      Text(
+                      AppText(
                         '${med.salt} · ${med.doseCode} · ${med.foodTiming.replaceAll('_', ' ')} · ${med.durationDays}d',
-                        style: context.textStyles.bodyMedium,
+                        variant: AppTextVariant.bodyMedium,
                       ),
                       if (cheapest != null) ...[
                         const SizedBox(height: 10),
@@ -436,7 +440,7 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
                       ],
                       if (expanded) ...[
                         const SizedBox(height: 14),
-                        const Divider(),
+                        const AppDivider(),
                         const SizedBox(height: 12),
                         if (med.doseExplanationLocalized.isNotEmpty)
                           _DetailLine(
@@ -467,10 +471,10 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
                                   .map(
                                     (link) => InkWell(
                                       onTap: () => _openUrl(link.url),
-                                      child: Text(
+                                      child: AppText(
                                         '${link.label} ↗',
-                                        style: context.textStyles.labelMedium
-                                            ?.copyWith(color: colors.primary),
+                                        variant: AppTextVariant.labelMedium,
+                                        color: colors.primary,
                                       ),
                                     ),
                                   )
@@ -487,9 +491,9 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
 
           // 5. Extracted Lab Tests
           if (result.labTests.isNotEmpty) ...[
-            Text(
+            AppText(
               'Lab Results (${result.labTests.length})',
-              style: context.textStyles.titleLarge,
+              variant: AppTextVariant.titleLarge,
             ),
             const SizedBox(height: 12),
             ...result.labTests.map((lab) {
@@ -500,7 +504,7 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
                   : ClinicalTone.safe;
               return Padding(
                 padding: const EdgeInsets.only(bottom: 12),
-                child: HecwaSurface(
+                child: AppCard(
                   radius: 22,
                   padding: const EdgeInsets.all(18),
                   child: Column(
@@ -509,27 +513,26 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
                       Row(
                         children: [
                           Expanded(
-                            child: Text(
+                            child: AppText(
                               lab.testName,
-                              style: context.textStyles.titleMedium,
+                              variant: AppTextVariant.titleMedium,
                             ),
                           ),
                           SemanticTag(label: lab.status, tone: tone),
                         ],
                       ),
                       const SizedBox(height: 6),
-                      Text(
+                      AppText(
                         '${lab.patientValue}   ·   Ref: ${lab.referenceRange}',
-                        style: context.textStyles.bodyMedium?.copyWith(
-                          color: tokens.textPrimary,
-                          fontWeight: FontWeight.w600,
-                        ),
+                        variant: AppTextVariant.bodyMedium,
+                        color: tokens.textPrimary,
+                        fontWeight: FontWeight.w600,
                       ),
                       if (lab.explanationLocalized.isNotEmpty) ...[
                         const SizedBox(height: 6),
-                        Text(
+                        AppText(
                           lab.explanationLocalized,
-                          style: context.textStyles.bodyMedium,
+                          variant: AppTextVariant.bodyMedium,
                         ),
                       ],
                     ],
@@ -539,9 +542,78 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
             }),
           ],
 
+          // 5b. Personalized Food & Fruit Recommendations updated from this report
+          if (!dietGuide.isEmpty) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      AppText(
+                        l10n.t('food_recommendations'),
+                        variant: AppTextVariant.titleLarge,
+                      ),
+                      if (dietGuide.basedOnSummary.isNotEmpty)
+                        AppText(
+                          dietGuide.basedOnSummary,
+                          variant: AppTextVariant.bodySmall,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          color: tokens.textSecondary,
+                        ),
+                    ],
+                  ),
+                ),
+                if (activeProfile != null)
+                  AppButton.text(
+                    compact: true,
+                    isLoading: _refreshingDiet,
+                    onPressed: _refreshingDiet
+                        ? null
+                        : () async {
+                            setState(() => _refreshingDiet = true);
+                            try {
+                              final isOnline =
+                                  ref
+                                      .read(connectivityOnlineProvider)
+                                      .valueOrNull ??
+                                  true;
+                              await ref
+                                  .read(cloudAgentServiceProvider)
+                                  .refreshDietGuide(
+                                    profile: activeProfile,
+                                    languageCode: l10n.language.code,
+                                    latestScan: result,
+                                    isOnline: isOnline,
+                                  );
+                              ref.invalidate(familyProfilesProvider);
+                            } finally {
+                              if (mounted) {
+                                setState(() => _refreshingDiet = false);
+                              }
+                            }
+                          },
+                    icon: LucideIcons.sparkles,
+                    label: l10n.t('food_refresh_ai'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            FoodRecommendationStackDeck(
+              items: dietGuide.allItems,
+              l10n: l10n,
+              profile: activeProfile,
+              basedOnSummary: dietGuide.basedOnSummary,
+              disclaimer: dietGuide.disclaimer,
+            ),
+            const SizedBox(height: 12),
+          ],
+
           // 6. Quiet Collapsed AI Agent Trace Row
           const SizedBox(height: 8),
-          HecwaSurface(
+          AppCard(
             radius: 20,
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
             onTap: () => setState(() => _traceExpanded = !_traceExpanded),
@@ -557,11 +629,10 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
                     ),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: Text(
+                      child: AppText(
                         'Agent Trace · ${result.trace.length} verified tool steps',
-                        style: context.textStyles.labelLarge?.copyWith(
-                          color: tokens.textSecondary,
-                        ),
+                        variant: AppTextVariant.labelLarge,
+                        color: tokens.textSecondary,
                       ),
                     ),
                     Icon(
@@ -575,7 +646,7 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
                 ),
                 if (_traceExpanded) ...[
                   const SizedBox(height: 12),
-                  const Divider(),
+                  const AppDivider(),
                   const SizedBox(height: 10),
                   ...result.trace.map(
                     (step) => Padding(
@@ -583,13 +654,13 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
+                          AppText(
                             '${step.title} (${step.durationMs}ms)',
-                            style: context.textStyles.labelLarge,
+                            variant: AppTextVariant.labelLarge,
                           ),
-                          Text(
+                          AppText(
                             step.outputSummary,
-                            style: context.textStyles.bodyMedium,
+                            variant: AppTextVariant.bodyMedium,
                           ),
                         ],
                       ),
@@ -600,28 +671,21 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
             ),
           ),
 
-          const SizedBox(height: 18),
-          SubtleDisclaimerText(text: l10n.t('disclaimer')),
         ],
       );
     }
 
-    return Scaffold(
-      backgroundColor: tokens.canvas,
-      appBar: AppBar(title: const Text('Scan Analysis')),
-      bottomNavigationBar: result.draftSchedule.isEmpty
+    return HecwaResponsiveLayout(
+      title: 'Scan Analysis',
+      showNavigation: false,
+      padding: EdgeInsets.zero,
+      bottomBar: result.draftSchedule.isEmpty
           ? null
-          : SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(22, 8, 22, 16),
-                child: FilledButton(
-                  onPressed: () => context.push('/schedule/review'),
-                  child: Text(
-                    'Review & Confirm Schedule (${result.draftSchedule.length})',
-                  ),
-                ),
-              ),
+          : AppButton.primary(
+              onPressed: () => context.push('/schedule/review'),
+              label:
+                  'Review & Confirm Schedule (${result.draftSchedule.length})',
+              expand: true,
             ),
       body: LayoutBuilder(
         builder: (context, constraints) {
@@ -686,7 +750,7 @@ class _CleanSafetySurface extends StatelessWidget {
         ? tokens.cautionBackground
         : tokens.safeBackground;
 
-    return HecwaSurface(
+    return AppCard(
       color: bg,
       padding: const EdgeInsets.all(20),
       child: Column(
@@ -703,27 +767,25 @@ class _CleanSafetySurface extends StatelessWidget {
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: Text(
+                child: AppText(
                   isDanger
                       ? 'Critical Safety Audit Alert'
                       : isCaution
                       ? 'Safety Caution'
                       : 'Safety Audit: No Issues Found',
-                  style: context.textStyles.titleMedium?.copyWith(
-                    color: fg,
-                    fontWeight: FontWeight.w700,
-                  ),
+                  variant: AppTextVariant.titleMedium,
+                  color: fg,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ],
           ),
           if (safety.issues.isEmpty) ...[
             const SizedBox(height: 6),
-            Text(
+            AppText(
               safety.summary,
-              style: context.textStyles.bodyMedium?.copyWith(
-                color: tokens.textPrimary,
-              ),
+              variant: AppTextVariant.bodyMedium,
+              color: tokens.textPrimary,
             ),
           ] else ...[
             const SizedBox(height: 12),
@@ -732,21 +794,21 @@ class _CleanSafetySurface extends StatelessWidget {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
+                  AppText(
                     issue.title,
-                    style: context.textStyles.titleMedium?.copyWith(color: fg),
+                    variant: AppTextVariant.titleMedium,
+                    color: fg,
                   ),
                   const SizedBox(height: 3),
-                  Text(
+                  AppText(
                     issue.detail,
-                    style: context.textStyles.bodyMedium?.copyWith(
-                      color: tokens.textPrimary,
-                    ),
+                    variant: AppTextVariant.bodyMedium,
+                    color: tokens.textPrimary,
                   ),
                   if (entry.key < safety.issues.length - 1)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Divider(color: fg.withValues(alpha: 0.14)),
+                      child: AppDivider(color: fg.withValues(alpha: 0.14)),
                     ),
                 ],
               );
@@ -771,13 +833,12 @@ class _DetailLine extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: context.textStyles.labelSmall),
+          AppText(label, variant: AppTextVariant.labelSmall),
           const SizedBox(height: 2),
-          Text(
+          AppText(
             value,
-            style: context.textStyles.bodyMedium?.copyWith(
-              color: context.hecwaColors.textPrimary,
-            ),
+            variant: AppTextVariant.bodyMedium,
+            color: context.hecwaColors.textPrimary,
           ),
         ],
       ),

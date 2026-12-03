@@ -3,12 +3,13 @@ import 'package:flutter_localizations/flutter_localizations.dart'
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'core/router/app_router.dart';
+import 'core/services/voice_launcher_service.dart';
 import 'core/state/app_providers.dart';
 import 'core/theme/app_theme.dart';
 
 /// Root Hecwa application widget.
-/// Enforces Light-Only Clinical Emerald theme, live RTL/LTR directionality for
-/// Pashto/Urdu/Hindi/English, and global Bara Text elderly font scaling.
+/// Supports Light & Dark clinical emerald themes (IBM Plex Sans),
+/// live RTL/LTR directionality, and global Bara Text elderly font scaling.
 class HecwaApp extends ConsumerWidget {
   const HecwaApp({super.key});
 
@@ -17,12 +18,16 @@ class HecwaApp extends ConsumerWidget {
     final router = ref.watch(appRouterProvider);
     final settings = ref.watch(appSettingsProvider);
     ref.watch(syncCoordinatorProvider);
+    ref.watch(voiceLauncherProvider);
 
     return MaterialApp.router(
       title: 'Hecwa — Health care with AI',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(isRtl: settings.language.isRtl),
-      themeMode: ThemeMode.light,
+      darkTheme: AppTheme.dark(isRtl: settings.language.isRtl),
+      themeMode: settings.themeMode,
+      themeAnimationDuration: const Duration(milliseconds: 260),
+      themeAnimationCurve: Curves.easeOutCubic,
       routerConfig: router,
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,

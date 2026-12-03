@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Privacy Policy — Hecwa</title>
+  <meta name="description" content="Privacy Policy for Hecwa (Health care with AI) — how we collect, protect, store, and let you control your family health vault data.">
+  <meta name="theme-color" content="#137F6E">
+  <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #F5F7F6;
+      --surface: #FFFFFF;
+      --surface-soft: #EEF4F2;
+      --border: #DCE5E2;
+      --text: #0F172A;
+      --text-secondary: #485D58;
+      --text-muted: #667C76;
+      --primary: #137F6E;
+      --primary-strong: #0E6557;
+      --primary-soft: rgba(19, 127, 110, 0.10);
+      --info-bg: #ECF7F4;
+      --info-border: #BFE2DA;
+      --info-text: #0F594D;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0B1114;
+        --surface: #121B1F;
+        --surface-soft: #172328;
+        --border: #23333A;
+        --text: #EDF4F2;
+        --text-secondary: #B2C4BF;
+        --text-muted: #849B95;
+        --primary: #2BB69F;
+        --primary-strong: #45CBB5;
+        --primary-soft: rgba(43, 182, 159, 0.14);
+        --info-bg: rgba(43, 182, 159, 0.12);
+        --info-border: rgba(43, 182, 159, 0.28);
+        --info-text: #95E4D6;
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      line-height: 1.68;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: color-mix(in srgb, var(--surface) 88%, transparent);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .header-inner {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--text);
+      font-weight: 700;
+      font-size: 1.05rem;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-badge {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: var(--primary);
+      color: #FFFFFF;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 0.95rem;
+    }
+
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    nav a {
+      text-decoration: none;
+      color: var(--text-secondary);
+      font-size: 0.9rem;
+      font-weight: 500;
+      padding: 6px 12px;
+      border-radius: 999px;
+      transition: background-color 0.16s ease, color 0.16s ease;
+    }
+
+    nav a:hover {
+      background: var(--surface-soft);
+      color: var(--text);
+    }
+
+    nav a.active {
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-weight: 600;
+    }
+
+    main {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 36px 20px 72px;
+    }
+
+    .hero {
+      margin-bottom: 28px;
+    }
+
+    .eyebrow {
+      display: inline-block;
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--primary);
+      margin-bottom: 8px;
+    }
+
+    h1 {
+      margin: 0 0 10px;
+      font-size: clamp(1.8rem, 4vw, 2.45rem);
+      line-height: 1.18;
+      letter-spacing: -0.03em;
+    }
+
+    .meta {
+      margin: 0;
+      color: var(--text-muted);
+      font-size: 0.92rem;
+    }
+
+    .callout {
+      background: var(--info-bg);
+      border: 1px solid var(--info-border);
+      color: var(--info-text);
+      border-radius: 14px;
+      padding: 16px 18px;
+      margin: 24px 0 28px;
+      font-size: 0.95rem;
+    }
+
+    .callout strong {
+      display: block;
+      margin-bottom: 4px;
+    }
+
+    .doc-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: clamp(20px, 4vw, 34px);
+    }
+
+    section + section {
+      margin-top: 28px;
+      padding-top: 24px;
+      border-top: 1px solid var(--border);
+    }
+
+    h2 {
+      margin: 0 0 10px;
+      font-size: 1.18rem;
+      letter-spacing: -0.015em;
+      color: var(--text);
+    }
+
+    p {
+      margin: 0 0 12px;
+      color: var(--text-secondary);
+    }
+
+    p:last-child {
+      margin-bottom: 0;
+    }
+
+    ul {
+      margin: 8px 0 0;
+      padding-left: 20px;
+      color: var(--text-secondary);
+    }
+
+    li {
+      margin-bottom: 8px;
+    }
+
+    li:last-child {
+      margin-bottom: 0;
+    }
+
+    a.inline-link {
+      color: var(--primary);
+      font-weight: 500;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    a.inline-link:hover {
+      color: var(--primary-strong);
+    }
+
+    footer {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 0 20px 44px;
+      color: var(--text-muted);
+      font-size: 0.88rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .footer-links {
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .footer-links a {
+      color: var(--text-secondary);
+      text-decoration: none;
+    }
+
+    .footer-links a:hover {
+      color: var(--primary);
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <a class="brand" href="/">
+        <span class="brand-badge" aria-hidden="true">H</span>
+        <span>Hecwa</span>
+      </a>
+      <nav aria-label="Legal navigation">
+        <a href="/terms-of-service">Terms of Service</a>
+        <a class="active" href="/privacy-policy">Privacy Policy</a>
+        <a href="/">Open App</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero">
+      <span class="eyebrow">Hecwa · Health care with AI</span>
+      <h1>Privacy Policy</h1>
+      <p class="meta">Effective Date: April 2026 · Last Updated: April 2026</p>
+    </div>
+
+    <div class="callout" role="note">
+      <strong>Our Privacy Promise</strong>
+      Your family's health records belong to you. Hecwa isolates each account's family vault using strict Firebase security rules, never sells personal or health data, and never uses third-party advertising trackers.
+    </div>
+
+    <article class="doc-card">
+      <section id="overview">
+        <h2>1. Introduction</h2>
+        <p>
+          This Privacy Policy explains how Hecwa ("we", "our", or "the Service") collects, uses, stores, and protects your information when you use our mobile and web applications. By using Hecwa, you agree to the practices described in this Policy alongside our <a class="inline-link" href="/terms-of-service">Terms of Service</a>.
+        </p>
+      </section>
+
+      <section id="information-we-collect">
+        <h2>2. Information You Provide</h2>
+        <p>We only collect data needed to deliver your family health features:</p>
+        <ul>
+          <li><strong>Account Information:</strong> Email address, display name (if provided via Google Sign-In), and Firebase Authentication user ID. If you use Instant Demo mode, a temporary anonymous session is used.</li>
+          <li><strong>Family Health Vault Data:</strong> Family member profile details (such as name, relation, age group, preferred language, known allergies, and chronic conditions), medicines, dose schedules, adherence logs, vitals readings (such as blood pressure and blood sugar), and saved health records.</li>
+          <li><strong>Scanned Documents:</strong> Photos of prescriptions or laboratory reports that you intentionally capture or upload for AI analysis.</li>
+          <li><strong>Assistant Conversations:</strong> Questions you type or dictate to Hecwa Assistant, along with recent chat history stored locally on your device for continuity.</li>
+          <li><strong>App Preferences:</strong> Theme mode (light/dark), text size preferences, and selected AI voice language.</li>
+        </ul>
+      </section>
+
+      <section id="permissions">
+        <h2>3. Device Permissions</h2>
+        <ul>
+          <li><strong>Camera &amp; Photo Library:</strong> Used only when you choose to scan or select a prescription or laboratory report.</li>
+          <li><strong>Microphone:</strong> Used only when you actively speak to Hecwa Assistant or use voice dictation.</li>
+          <li><strong>Notifications:</strong> Used on supported devices to deliver the medicine dose reminders you schedule.</li>
+        </ul>
+      </section>
+
+      <section id="how-we-use">
+        <h2>4. How We Use Your Information</h2>
+        <p>We use your information strictly to operate and support Hecwa:</p>
+        <ul>
+          <li>Syncing your private family profiles, medicines, vitals, and scanned reports across your signed-in devices.</li>
+          <li>Checking active ingredients against saved family allergies and active medicines to highlight potential duplicates or overlaps.</li>
+          <li>Generating plain-language explanations, translations, and daily diet guidance tailored to the active family profile.</li>
+          <li>Scheduling local medicine reminders and keeping your preferences consistent across sessions.</li>
+        </ul>
+        <p>
+          <strong>No Ads &amp; No Data Selling:</strong> We do not sell, rent, or trade your personal or health information to third parties, data brokers, or advertisers.
+        </p>
+      </section>
+
+      <section id="cloud-and-offline">
+        <h2>5. Cloud AI Processing vs. On-Device Offline AI</h2>
+        <ul>
+          <li><strong>Cloud AI (Firebase Cloud Functions &amp; Google Cloud Vertex AI):</strong> When you scan a document, refresh a personalized diet guide, or chat online with Hecwa Assistant, the relevant text or image is sent over encrypted HTTPS to our Firebase Cloud Functions and processed by Google Cloud Vertex AI (Gemini) to return your response.</li>
+          <li><strong>On-Device Offline AI (Gemma 3 on Android):</strong> If you choose to download an offline Gemma model on Android, offline assistant queries and local checks run directly on your device without sending those chat prompts to the cloud.</li>
+        </ul>
+      </section>
+
+      <section id="storage-and-security">
+        <h2>6. Data Storage and Security</h2>
+        <ul>
+          <li><strong>Cloud Storage:</strong> Synced records are stored in Google Cloud Firestore and Firebase Storage under strict per-user access control rules so only your authenticated account can read or write your family vault.</li>
+          <li><strong>On-Device Storage:</strong> Local copies of medicines, vitals, preferences, and recent chat history are stored on your device (SQLite / SharedPreferences) so Hecwa remains responsive and usable offline.</li>
+          <li><strong>Encryption in Transit &amp; at Rest:</strong> Data transmitted between Hecwa and Firebase / Google Cloud is encrypted via TLS/HTTPS, and cloud data is encrypted at rest by Google Cloud infrastructure.</li>
+        </ul>
+      </section>
+
+      <section id="your-controls">
+        <h2>7. Your Privacy Controls &amp; Deletion Rights</h2>
+        <p>You remain in control of your data at all times:</p>
+        <ul>
+          <li><strong>Clear Local Chat History:</strong> Open <em>Settings → Privacy &amp; Data</em> in Hecwa to erase assistant conversations stored on your device at any time.</li>
+          <li><strong>Sign Out &amp; Device Wipe:</strong> Signing out clears locally cached family records from your device while keeping your synced cloud vault protected behind your credentials.</li>
+          <li><strong>Edit or Remove Records:</strong> You can update or remove family member profiles, medicines, and vitals directly inside the app.</li>
+          <li><strong>Full Account Deletion:</strong> To permanently delete your Hecwa account and all associated cloud vault records, email <a class="inline-link" href="mailto:fazalehaq37405@gmail.com">fazalehaq37405@gmail.com</a> from your registered email address and we will process your request promptly.</li>
+        </ul>
+      </section>
+
+      <section id="children">
+        <h2>8. Family &amp; Children's Profiles</h2>
+        <p>
+          Hecwa accounts are intended to be created and managed by adults (parents or caregivers). An adult account holder may create profiles for minor family members to organize their medicines and care records. We do not knowingly allow children under 13 to create independent accounts without parental supervision.
+        </p>
+      </section>
+
+      <section id="changes">
+        <h2>9. Changes to This Privacy Policy</h2>
+        <p>
+          We may update this Privacy Policy periodically to reflect improvements to Hecwa or legal requirements. Any updates will be published at this URL with a revised "Last Updated" date.
+        </p>
+      </section>
+
+      <section id="contact">
+        <h2>10. Contact Us</h2>
+        <p>
+          If you have any questions, privacy concerns, or data deletion requests, please contact us at <a class="inline-link" href="mailto:fazalehaq37405@gmail.com">fazalehaq37405@gmail.com</a>.
+        </p>
+      </section>
+    </article>
+  </main>
+
+  <footer>
+    <span>© 2026 Hecwa — Health care with AI</span>
+    <div class="footer-links">
+      <a href="/terms-of-service">Terms of Service</a>
+      <a href="/privacy-policy">Privacy Policy</a>
+      <a href="mailto:fazalehaq37405@gmail.com">Contact</a>
+    </div>
+  </footer>
+</body>
+</html>

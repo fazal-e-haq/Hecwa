@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Hecwa official brand mark: rounded medical cross (+) + negative-space 4-point AI sparkle + right pillar (H) -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8.68,4.80 L11.10,4.80 Q12.00,4.80 12.00,5.70 L12.00,9.60 L15.75,9.60 C15.25,11.15 14.55,11.78 13.41,12.00 C14.55,12.22 15.25,12.85 15.75,14.40 L12.00,14.40 L12.00,18.30 Q12.00,19.20 11.10,19.20 L8.68,19.20 Q7.78,19.20 7.78,18.30 L7.78,14.40 L4.28,14.40 Q3.38,14.40 3.38,13.50 L3.38,10.50 Q3.38,9.60 4.28,9.60 L7.78,9.60 L7.78,5.70 Q7.78,4.80 8.68,4.80 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M17.12,4.80 L19.73,4.80 Q20.63,4.80 20.63,5.70 L20.63,18.30 Q20.63,19.20 19.73,19.20 L17.12,19.20 Q16.22,19.20 16.22,18.30 L16.22,14.60 C16.32,12.95 17.02,12.22 18.56,12.00 C17.02,11.78 16.32,11.05 16.22,9.40 L16.22,5.70 Q16.22,4.80 17.12,4.80 Z" />
+</vector>

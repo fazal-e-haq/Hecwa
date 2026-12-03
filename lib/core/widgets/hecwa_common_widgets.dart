@@ -3,6 +3,8 @@ import 'dart:ui' as ui;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import '../theme/hecwa_colors.dart';
+import 'card/app_card.dart';
+import 'text/app_text.dart';
 
 /// Tactile scale-on-press wrapper giving Dribbble/iOS-grade spring responsiveness.
 /// - Pass [onTap] when wrapping non-interactive visuals (cards, circles, nav pills).
@@ -84,41 +86,20 @@ class HecwaSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.hecwaColors;
-    final box = Container(
-      decoration: BoxDecoration(
-        color: color ?? tokens.surfaceElevated,
-        borderRadius: BorderRadius.circular(radius),
-        boxShadow: [
-          BoxShadow(
-            color: tokens.shadowAmbient,
-            blurRadius: 24,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(radius),
-        clipBehavior: Clip.antiAlias,
-        child: onTap == null
-            ? Padding(padding: padding, child: child)
-            : InkWell(
-                onTap: onTap,
-                borderRadius: BorderRadius.circular(radius),
-                child: Padding(padding: padding, child: child),
-              ),
-      ),
+    return AppCard(
+      padding: padding,
+      radius: radius,
+      color: color,
+      onTap: onTap,
+      child: child,
     );
-
-    return box;
   }
 }
 
-/// Responsive preset sizing for the official Hecwa PNG brand mark.
+/// Responsive preset sizing for the official Hecwa brand mark.
 enum HecwaLogoSize { splash, header, sidebar }
 
-/// Responsive, crisp PNG brand logo widget (`assets/illustrations/brand_logo.png`).
+/// Responsive, crisp brand logo widget (`assets/illustrations/brand_logo.webp`).
 /// Automatically adapts its dimensions and corner radius across compact phones,
 /// landscape screens, tablets, and widescreen desktop browsers.
 class HecwaBrandLogo extends StatelessWidget {
@@ -170,11 +151,14 @@ class HecwaBrandLogo extends StatelessWidget {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(radius),
         child: Image.asset(
-          'assets/illustrations/brand_logo.png',
+          'assets/illustrations/brand_logo.webp',
           width: dim,
           height: dim,
+          cacheWidth: (dim * MediaQuery.devicePixelRatioOf(context))
+              .round()
+              .clamp(1, 512),
           fit: BoxFit.cover,
-          filterQuality: FilterQuality.high,
+          filterQuality: FilterQuality.medium,
           gaplessPlayback: true,
           semanticLabel: 'Hecwa logo',
         ),
@@ -220,8 +204,11 @@ class HecwaAssetSlot extends StatelessWidget {
           assetPath,
           width: width,
           height: height,
+          cacheHeight: (height * MediaQuery.devicePixelRatioOf(context))
+              .round()
+              .clamp(1, 960),
           fit: BoxFit.contain,
-          filterQuality: FilterQuality.high,
+          filterQuality: FilterQuality.medium,
           gaplessPlayback: true,
           errorBuilder: (context, _, _) => _EmptyIllustrationPlaceholder(
             label: label,
@@ -303,41 +290,38 @@ class _EmptyIllustrationPlaceholder extends StatelessWidget {
                             color: fg.withValues(alpha: 0.8),
                           ),
                           SizedBox(height: compact ? 5 : 10),
-                          Text(
+                          AppText(
                             compact
                                 ? 'Illustration\nRequired'
                                 : 'Illustration Required',
+                            variant: AppTextVariant.labelMedium,
                             textAlign: TextAlign.center,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: context.textStyles.labelMedium?.copyWith(
-                              color: fg,
-                              fontWeight: FontWeight.w700,
-                              fontSize: compact ? 10.5 : 13,
-                            ),
+                            color: fg,
+                            fontWeight: FontWeight.w700,
+                            fontSize: compact ? 10.5 : 13,
                           ),
                           if (!compact) ...[
                             const SizedBox(height: 4),
-                            Text(
+                            AppText(
                               label,
+                              variant: AppTextVariant.bodyMedium,
                               textAlign: TextAlign.center,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: context.textStyles.bodyMedium?.copyWith(
-                                color: fg.withValues(alpha: 0.85),
-                                fontSize: 12.5,
-                              ),
+                              color: fg.withValues(alpha: 0.85),
+                              fontSize: 12.5,
                             ),
                             const SizedBox(height: 6),
-                            Text(
+                            AppText(
                               '$assetName · $dimensionsHint',
+                              variant: AppTextVariant.labelSmall,
                               textAlign: TextAlign.center,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: context.textStyles.labelSmall?.copyWith(
-                                color: fg.withValues(alpha: 0.7),
-                                fontSize: 11,
-                              ),
+                              color: fg.withValues(alpha: 0.7),
+                              fontSize: 11,
                             ),
                           ],
                         ],
@@ -414,14 +398,13 @@ class InlineStatusDot extends StatelessWidget {
         ),
         const SizedBox(width: 6),
         Flexible(
-          child: Text(
+          child: AppText(
             label,
+            variant: AppTextVariant.labelSmall,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: context.textStyles.labelSmall?.copyWith(
-              color: context.hecwaColors.textSecondary,
-              fontWeight: FontWeight.w600,
-            ),
+            color: context.hecwaColors.textSecondary,
+            fontWeight: FontWeight.w600,
           ),
         ),
       ],
@@ -477,14 +460,13 @@ class SemanticTag extends StatelessWidget {
             const SizedBox(width: 5),
           ],
           Flexible(
-            child: Text(
+            child: AppText(
               label,
+              variant: AppTextVariant.labelSmall,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: context.textStyles.labelSmall?.copyWith(
-                color: fg,
-                fontWeight: FontWeight.w700,
-              ),
+              color: fg,
+              fontWeight: FontWeight.w700,
             ),
           ),
         ],
@@ -538,12 +520,11 @@ class SubtleDisclaimerText extends StatelessWidget {
           ),
           const SizedBox(width: 7),
           Expanded(
-            child: Text(
+            child: AppText(
               text,
-              style: context.textStyles.labelSmall?.copyWith(
-                color: tokens.textMuted,
-                height: 1.45,
-              ),
+              variant: AppTextVariant.labelSmall,
+              color: tokens.textMuted,
+              height: 1.45,
             ),
           ),
         ],
@@ -610,13 +591,14 @@ class _FadeSlideInState extends State<FadeSlideIn>
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, child) => Opacity(
-        opacity: _opacity.value,
-        child: Transform.translate(offset: _slide.value, child: child),
+    return FadeTransition(
+      opacity: _opacity,
+      child: AnimatedBuilder(
+        animation: _slide,
+        builder: (context, child) =>
+            Transform.translate(offset: _slide.value, child: child),
+        child: widget.child,
       ),
-      child: widget.child,
     );
   }
 }

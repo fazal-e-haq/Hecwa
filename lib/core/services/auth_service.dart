@@ -1,58 +1,46 @@
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart';
-import 'package:google_sign_in/google_sign_in.dart';
 
-/// Cross-platform Firebase Authentication service (Android + Flutter Web).
-/// Follows google_sign_in 7.x safe initialization & logout rules.
+/// Cross-platform Firebase Authentication service (Email/Password + Anonymous Demo).
 class AuthService {
   AuthService({FirebaseAuth? auth}) : _auth = auth ?? FirebaseAuth.instance;
 
   final FirebaseAuth _auth;
-  bool _googleInitialized = false;
 
   Stream<User?> get authStateChanges => _auth.authStateChanges();
   User? get currentUser => _auth.currentUser;
 
-  static const String _webServerClientId =
-      '5909863810-cce4ggle5mtg839aqje1v7tndj8qh8sk.apps.googleusercontent.com';
+  Future<UserCredential> signInWithEmail(String email, String password) =>
+      _auth.signInWithEmailAndPassword(email: email.trim(), password: password);
 
-  Future<void> _ensureGoogleInitialized() async {
-    if (kIsWeb || _googleInitialized) return;
-    await GoogleSignIn.instance.initialize(serverClientId: _webServerClientId);
-    _googleInitialized = true;
-  }
-
-  /// Signs in with Google using popup on Web and native GoogleSignIn 7.x on Android.
-  Future<UserCredential> signInWithGoogle() async {
-    if (kIsWeb) {
-      final provider = GoogleAuthProvider();
-      provider.setCustomParameters({'prompt': 'select_account'});
-      return _auth.signInWithPopup(provider);
-    }
-
-    await _ensureGoogleInitialized();
-    final googleUser = await GoogleSignIn.instance.authenticate();
-    final googleAuth = googleUser.authentication;
-    final credential = GoogleAuthProvider.credential(
-      idToken: googleAuth.idToken,
+  Future<UserCredential> createEmailAccount(
+    String email,
+    String password, {
+    String? familyName,
+  }) async {
+    final cred = await _auth.createUserWithEmailAndPassword(
+      email: email.trim(),
+      password: password,
     );
-    return _auth.signInWithCredential(credential);
+    final trimmedName = familyName?.trim() ?? '';
+    if (trimmedName.isNotEmpty) {
+      try {
+        await cred.user?.updateDisplayName(trimmedName);
+      } catch (_) {
+        // Non-fatal: family name is also persisted locally in SharedPreferences.
+      }
+    }
+    return cred;
   }
 
-  /// Zero-friction anonymous login powering Guest mode and Flutter Web Try Demo.
+  Future<void> sendResetEmail(String email) =>
+      _auth.sendPasswordResetEmail(email: email.trim());
+
+  /// Zero-friction anonymous login powering Guest mode and Try Demo.
   Future<UserCredential> signInAnonymously() {
     return _auth.signInAnonymously();
   }
 
-  /// Platform-safe sign out (avoids calling GoogleSignIn.signOut on Web).
   Future<void> signOut() async {
-    if (!kIsWeb && _googleInitialized) {
-      try {
-        await GoogleSignIn.instance.signOut();
-      } catch (_) {
-        // Ignore if user originally signed in anonymously.
-      }
-    }
     await _auth.signOut();
   }
 }

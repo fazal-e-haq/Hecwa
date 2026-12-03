@@ -2,6 +2,7 @@
   "auth": {
     "providers": {
       "anonymous": true,
+      "emailPassword": true,
       "googleSignIn": {
         "oAuthBrandDisplayName": "Hecwa",
         "supportEmail": "fazalehaq37405@gmail.com",
@@ -44,6 +45,18 @@
       "**/node_modules/**"
     ],
     "rewrites": [
+      {
+        "source": "/terms",
+        "destination": "/terms-of-service.html"
+      },
+      {
+        "source": "/terms-of-service",
+        "destination": "/terms-of-service.html"
+      },
+      {
+        "source": "/privacy-policy",
+        "destination": "/privacy-policy.html"
+      },
       {
         "source": "**",
         "destination": "/index.html"

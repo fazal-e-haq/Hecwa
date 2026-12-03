@@ -41,32 +41,6 @@ void main() {
       expect(await db.getInteractionCount(), 20);
     });
 
-    test('finds verified same-salt alternatives sorted ascending by PKR price', () async {
-      final metformin = await db.findSameSaltAlternatives(
-        salt: 'Metformin',
-        strength: '500mg',
-        form: 'Tablet',
-      );
-      expect(metformin.length, greaterThanOrEqualTo(3));
-      expect(metformin.first.brand, 'Metfor');
-      expect(metformin.first.officialPricePkr, 64);
-      expect(
-        metformin.first.officialPricePkr,
-        lessThan(metformin.last.officialPricePkr),
-      );
-
-      final amlodipine = await db.findSameSaltAlternatives(
-        salt: 'Amlodipine',
-        strength: '5mg',
-      );
-      expect(amlodipine.first.brand, 'Amlod');
-      expect(amlodipine.last.brand, 'Norvasc');
-      expect(
-        amlodipine.last.officialPricePkr - amlodipine.first.officialPricePkr,
-        300,
-      );
-    });
-
     test('supports offline profile/medication/vital CRUD, sync queue, and cascade delete', () async {
       final now = DateTime.now().millisecondsSinceEpoch;
       final ammi = FamilyProfile(
@@ -139,7 +113,7 @@ void main() {
       expect(restored.withFood, 'after_food');
     });
 
-    test('supports RTL for Urdu & Pashto and disclaimers in all 5 languages', () {
+    test('supports RTL for Urdu & Pashto and language-specific actions', () {
       expect(HecwaLanguage.urdu.isRtl, isTrue);
       expect(HecwaLanguage.pashto.isRtl, isTrue);
       expect(HecwaLanguage.english.isRtl, isFalse);
@@ -148,7 +122,6 @@ void main() {
 
       for (final lang in HecwaLanguage.values) {
         final l10n = HecwaL10n(lang);
-        expect(l10n.t('disclaimer'), isNotEmpty);
         expect(l10n.t('try_demo'), isNotEmpty);
       }
     });
@@ -164,7 +137,7 @@ void main() {
           overrides: [sharedPrefsProvider.overrideWithValue(prefs)],
           child: MaterialApp(
             theme: AppTheme.light(),
-            home: const SplashScreen(autoNavigate: false),
+            home: const SplashScreen(),
           ),
         ),
       );
@@ -175,7 +148,7 @@ void main() {
     });
 
     testWidgets(
-      'OnboardingScreen switches live to Urdu RTL and Bara Text without overflow on 360px screen',
+      'OnboardingScreen advances only by button through the responsive care story without overflow on 360px screen',
       (tester) async {
         tester.view.physicalSize = const Size(360, 780);
         tester.view.devicePixelRatio = 1.0;
@@ -209,24 +182,106 @@ void main() {
         );
 
         await tester.pump(const Duration(milliseconds: 500));
-        expect(find.text('Choose Your Family Language'), findsOneWidget);
-
-        // Tap Urdu language card to switch live to RTL Urdu
-        await tester.tap(find.text('اردو'));
-        await tester.pump(const Duration(milliseconds: 400));
-        expect(find.text('اپنے خاندان کی زبان منتخب کریں'), findsOneWidget);
-
-        // Toggle Bara Text switch cleanly
-        final switchFinder = find.byType(Switch);
-        await tester.ensureVisible(switchFinder);
-        await tester.tap(switchFinder);
-        await tester.pump(const Duration(milliseconds: 400));
-
+        expect(find.text('Hecwa'), findsNothing);
+        expect(find.text('Read your\nreport.', findRichText: true), findsOneWidget);
+        // Finger drag does not scroll pages (button-only circular reveal advancement)
+        await tester.drag(find.byType(OnboardingScreen), const Offset(-260, 0));
+        await tester.pumpAndSettle();
+        expect(find.text('Read your\nreport.', findRichText: true), findsOneWidget);
+        await tester.tap(find.text('Next'));
+        // Mid-expansion check (~480ms into 840ms circle expand): Slide 2 is already emerging!
+        await tester.pump(const Duration(milliseconds: 480));
+        expect(find.text('Spot a medicine\noverlap.', findRichText: true), findsOneWidget);
+        await tester.pumpAndSettle();
+        expect(find.text('Spot a medicine\noverlap.', findRichText: true), findsOneWidget);
+        await tester.tap(find.text('Next'));
+        await tester.pumpAndSettle();
+        expect(find.text('Talk live\nwith AI.', findRichText: true), findsOneWidget);
+        expect(find.text('Get Started'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
 
-    testWidgets('AuthScreen displays Zero-Login Try Demo, Google, Guest & Disclaimer', (tester) async {
+    testWidgets(
+      'Splash-to-Onboarding expands circle after delay, reveals mid-expansion, and dissolves on Get Started & Skip',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() => tester.view.resetPhysicalSize());
+
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+
+        // 1. Verify Splash intro -> delay -> Circle #1 mid-expansion -> Next -> Get Started dissolve
+        final container1 = ProviderContainer(
+          overrides: [sharedPrefsProvider.overrideWithValue(prefs)],
+        );
+        addTearDown(container1.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container1,
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: const OnboardingScreen(showSplashIntro: true),
+            ),
+          ),
+        );
+
+        // During Splash hold (~500ms): splash branding visible, Slide 1 not yet shown
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('Hecwa'), findsOneWidget);
+        expect(find.text('Read your\nreport.'), findsNothing);
+
+        // After splash hold (1120ms) + mid-expansion (~500ms into 840ms circle):
+        // Slide 1 emerges DURING circle expansion!
+        await tester.pump(const Duration(milliseconds: 650));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('Read your\nreport.'), findsOneWidget);
+
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Next'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Next'));
+        await tester.pumpAndSettle();
+
+        // Tap Get Started -> dissolves out before marking onboarding finished
+        await tester.tap(find.text('Get Started'));
+        await tester.pump(const Duration(milliseconds: 220));
+        expect(container1.read(onboardingFinishedThisLaunchProvider), isFalse);
+        await tester.pumpAndSettle();
+        expect(container1.read(onboardingFinishedThisLaunchProvider), isTrue);
+
+        // 2. Verify Skip also plays the dissolve animation before finishing
+        await tester.pumpWidget(const SizedBox.shrink());
+        final container2 = ProviderContainer(
+          overrides: [sharedPrefsProvider.overrideWithValue(prefs)],
+        );
+        addTearDown(container2.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container2,
+            child: MaterialApp(
+              theme: AppTheme.dark(),
+              home: const OnboardingScreen(
+                key: ValueKey('skip_dissolve_test'),
+                showSplashIntro: false,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Skip'));
+        await tester.pump(const Duration(milliseconds: 220));
+        expect(container2.read(onboardingFinishedThisLaunchProvider), isFalse);
+        await tester.pumpAndSettle();
+        expect(container2.read(onboardingFinishedThisLaunchProvider), isTrue);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('Auth welcome offers accounts and demo without a guidance footer', (tester) async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
 
@@ -241,15 +296,43 @@ void main() {
       );
 
       await tester.pump(const Duration(milliseconds: 500));
-      expect(find.text('Try Instant Demo (Ammi Profile)'), findsOneWidget);
-      expect(find.text('Continue with Google'), findsOneWidget);
-      expect(find.text('Continue as Guest'), findsOneWidget);
+      expect(find.text('Try demo'), findsOneWidget);
+      expect(find.text('Sign in'), findsOneWidget);
+      expect(find.text('Create account'), findsOneWidget);
+      expect(find.text('Continue with Google'), findsNothing);
+      expect(find.text('Continue as Guest'), findsNothing);
       expect(
         find.text(
           'This information is for guidance only — always consult a qualified doctor or pharmacist.',
         ),
-        findsOneWidget,
+        findsNothing,
       );
+    });
+
+    testWidgets('Sign in and Sign up screens omit Google Sign-In, use Family Name on Sign Up, and include Try demo', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+
+      for (final page in [AuthPage.signIn, AuthPage.signUp]) {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [sharedPrefsProvider.overrideWithValue(prefs)],
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: AuthScreen(page: page),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('Continue with Google'), findsNothing);
+        expect(find.text('Try demo'), findsOneWidget);
+        if (page == AuthPage.signUp) {
+          expect(find.text('Family Name'), findsOneWidget);
+        }
+        expect(tester.takeException(), isNull);
+      }
     });
   });
 }

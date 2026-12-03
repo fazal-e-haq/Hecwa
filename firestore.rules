@@ -106,15 +106,59 @@ rules_version = '2';
 //      - createdAt: timestamp | ISO-8601 string (optional, immutable once set)
 //      - updatedAt: timestamp | ISO-8601 string (optional)
 //
-// 7. Collection: medicines
-//    Document ID: {medicineId}
-//    Access: Public read-only reference dataset (Pakistani medicines catalog).
-//            Zero PII. Client writes strictly denied; managed via Admin SDK.
+// 7. Collection: users/{uid}/profiles/{profileId}/chatThreads
+//    Document ID: {threadId}
+//    Access: Owner-only CRUD (request.auth.uid == uid)
+//    Fields:
+//      - id: string (optional, must equal {threadId}, <= 128 chars)
+//      - profileId: string (optional, must equal {profileId}, <= 128 chars)
+//      - title: string (REQUIRED, non-empty trimmed, 1..140 chars)
+//      - preview: string (optional, 0..300 chars)
+//      - messageCount: int (optional, 0..1000)
+//      - createdAt: timestamp | ISO-8601 string | positive int epoch ms (optional, immutable once set)
+//      - updatedAt: timestamp | ISO-8601 string | positive int epoch ms (optional)
 //
-// 8. Collection: interactions
-//    Document ID: {pairId}
-//    Access: Public read-only curated drug-salt interactions reference dataset.
-//            Zero PII. Client writes strictly denied; managed via Admin SDK.
+// 8. Collection: users/{uid}/profiles/{profileId}/chatThreads/{threadId}/messages
+//    Document ID: {messageId}
+//    Access: Owner-only CRUD (request.auth.uid == uid)
+//    Fields:
+//      - id: string (optional, must equal {messageId}, <= 128 chars)
+//      - role: string (REQUIRED, enum: 'user' | 'model', immutable on update)
+//      - text: string (REQUIRED, 1..12000 chars)
+//      - timestamp: timestamp | positive int epoch ms (REQUIRED)
+//      - engineMode: string (optional, enum: 'cloud_gemini' | 'offline_gemma' | 'offline_sqlite' | 'local_instant')
+//      - isEmergency: bool (optional)
+//      - offTopicDeclined: bool (optional)
+//      - vitalLogged: map (optional, <= 10 top-level keys)
+//      - careNavigation: map (optional, <= 10 top-level keys)
+//      - emergencyPlaces: list (optional, <= 10 items)
+//      - trace: list (optional, <= 25 items)
+//
+// 9. Collection: users/{uid}/profiles/{profileId}/memories
+//    Document ID: {memoryId}
+//    Access: Owner-only CRUD (request.auth.uid == uid)
+//    Fields (Intelligent Health Memories synced from SQLite):
+//      - id: string (optional, must equal {memoryId}, <= 128 chars)
+//      - profileId: string (optional, must equal {profileId}, <= 128 chars)
+//      - category: string (REQUIRED, enum: 'symptom' | 'profile_update' | 'condition' | 'allergy' | 'preference' | 'note')
+//      - topic: string (REQUIRED, non-empty trimmed, 1..120 chars)
+//      - summary: string (REQUIRED, non-empty trimmed, 1..1000 chars)
+//      - status: string (optional, enum: 'active' | 'improved' | 'resolved' | 'updated')
+//      - recordedDate: string (REQUIRED, valid YYYY-MM-DD date string)
+//      - isSensitive: bool (optional)
+//      - userConfirmed: bool (optional)
+//      - createdAt: timestamp | ISO-8601 string | positive int epoch ms (optional, immutable once set)
+//      - updatedAt: timestamp | ISO-8601 string | positive int epoch ms (optional)
+//
+// 10. Collection: medicines
+//     Document ID: {medicineId}
+//     Access: Public read-only reference dataset (Pakistani medicines catalog).
+//             Zero PII. Client writes strictly denied; managed via Admin SDK.
+//
+// 11. Collection: interactions
+//     Document ID: {pairId}
+//     Access: Public read-only curated drug-salt interactions reference dataset.
+//             Zero PII. Client writes strictly denied; managed via Admin SDK.
 //
 // Architectural Notes:
 // - Both Google Sign-In and Firebase Anonymous Auth (Web/Android Try Demo) are
@@ -219,6 +263,21 @@ service cloud.firestore {
       return isAbsentOrNull(data, field) || isValidTimestampOrIsoDate(data[field]);
     }
 
+    // Accept native Firestore Timestamp or positive epoch-ms integer
+    function isValidTimestampOrEpochMs(val) {
+      return val is timestamp || (val is int && val > 0);
+    }
+
+    // Accept native Firestore Timestamp, bounded ISO-8601 date string, or positive epoch-ms int
+    function isValidTimestampIsoOrEpochMs(val) {
+      return isValidTimestampOrIsoDate(val) || (val is int && val > 0);
+    }
+
+    function isValidOptionalTimestampIsoOrEpochMs(data, field) {
+      return isAbsentOrNull(data, field) ||
+             isValidTimestampIsoOrEpochMs(data[field]);
+    }
+
     // Validate that a relative storage path is strictly scoped to the caller's UID
     function isScopedPath(path) {
       return path is string &&
@@ -289,6 +348,12 @@ service cloud.firestore {
     function isValidOptionalMap(data, field, maxKeys) {
       return isAbsentOrNull(data, field) ||
              (data[field] is map && data[field].size() <= maxKeys);
+    }
+
+    // Validate optional list with bounded item count
+    function isValidOptionalList(data, field, maxItems) {
+      return isAbsentOrNull(data, field) ||
+             (data[field] is list && data[field].size() <= maxItems);
     }
 
     // Validate optional structured payload that may be a bounded map or bounded list
@@ -514,6 +579,116 @@ service cloud.firestore {
              isValidOptionalTimestampOrIsoDate(data, 'updatedAt');
     }
 
+    // 7. AI Chat Thread Validator: users/{uid}/profiles/{profileId}/chatThreads/{threadId}
+    function isValidChatThread(data, profileId, threadId) {
+      return hasOnlyAllowedFields([
+               'id',
+               'profileId',
+               'title',
+               'preview',
+               'messageCount',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields(['title']) &&
+             isValidOptionalId(data, 'id', threadId) &&
+             isValidOptionalId(data, 'profileId', profileId) &&
+             data.title is string &&
+             data.title.trim().size() >= 1 &&
+             data.title.size() <= 140 &&
+             isValidOptionalString(data, 'preview', 0, 300) &&
+             (isAbsentOrNull(data, 'messageCount') ||
+              (data.messageCount is int &&
+               data.messageCount >= 0 &&
+               data.messageCount <= 1000)) &&
+             isValidOptionalTimestampIsoOrEpochMs(data, 'createdAt') &&
+             isValidOptionalTimestampIsoOrEpochMs(data, 'updatedAt');
+    }
+
+    // 8. AI Chat Message Validator: users/{uid}/profiles/{profileId}/chatThreads/{threadId}/messages/{messageId}
+    function isValidChatMessage(data, messageId) {
+      return hasOnlyAllowedFields([
+               'id',
+               'role',
+               'text',
+               'timestamp',
+               'engineMode',
+               'isEmergency',
+               'offTopicDeclined',
+               'vitalLogged',
+               'careNavigation',
+               'emergencyPlaces',
+               'trace'
+             ]) &&
+             hasRequiredFields(['role', 'text', 'timestamp']) &&
+             isValidOptionalId(data, 'id', messageId) &&
+             data.role is string &&
+             data.role in ['user', 'model'] &&
+             data.text is string &&
+             data.text.size() >= 1 &&
+             data.text.size() <= 12000 &&
+             isValidTimestampOrEpochMs(data.timestamp) &&
+             (isAbsentOrNull(data, 'engineMode') ||
+              (data.engineMode is string &&
+               data.engineMode in [
+                 'cloud_gemini',
+                 'offline_gemma',
+                 'offline_sqlite',
+                 'local_instant'
+               ])) &&
+             isValidOptionalBool(data, 'isEmergency') &&
+             isValidOptionalBool(data, 'offTopicDeclined') &&
+             isValidOptionalMap(data, 'vitalLogged', 10) &&
+             isValidOptionalMap(data, 'careNavigation', 10) &&
+             isValidOptionalList(data, 'emergencyPlaces', 10) &&
+             isValidOptionalList(data, 'trace', 25);
+    }
+
+    // 9. Intelligent Health Memory Validator: users/{uid}/profiles/{profileId}/memories/{memoryId}
+    function isValidHealthMemory(data, profileId, memoryId) {
+      return hasOnlyAllowedFields([
+               'id',
+               'profileId',
+               'category',
+               'topic',
+               'summary',
+               'status',
+               'recordedDate',
+               'isSensitive',
+               'userConfirmed',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields(['category', 'topic', 'summary', 'recordedDate']) &&
+             isValidOptionalId(data, 'id', memoryId) &&
+             isValidOptionalId(data, 'profileId', profileId) &&
+             data.category is string &&
+             data.category in [
+               'symptom',
+               'profile_update',
+               'condition',
+               'allergy',
+               'preference',
+               'note'
+             ] &&
+             data.topic is string &&
+             data.topic.trim().size() >= 1 &&
+             data.topic.size() <= 120 &&
+             data.summary is string &&
+             data.summary.trim().size() >= 1 &&
+             data.summary.size() <= 1000 &&
+             (isAbsentOrNull(data, 'status') ||
+              (data.status is string &&
+               data.status in ['active', 'improved', 'resolved', 'updated'])) &&
+             data.recordedDate is string &&
+             data.recordedDate.size() == 10 &&
+             data.recordedDate.matches("^\\d{4}-((0[13578]|1[02])-(0[1-9]|[12]\\d|3[01])|(0[469]|11)-(0[1-9]|[12]\\d|30)|02-(0[1-9]|1\\d|2\\d))$") &&
+             isValidOptionalBool(data, 'isSensitive') &&
+             isValidOptionalBool(data, 'userConfirmed') &&
+             isValidOptionalTimestampIsoOrEpochMs(data, 'createdAt') &&
+             isValidOptionalTimestampIsoOrEpochMs(data, 'updatedAt');
+    }
+
     // ===============================================================
     // Collection Match Rules
     // ===============================================================
@@ -582,24 +757,57 @@ service cloud.firestore {
                            createdAtNotModified();
           allow delete: if isOwner(uid);
         }
+
+        // 7. Saved AI Assistant Chat Threads
+        match /chatThreads/{threadId} {
+          allow read: if isOwner(uid);
+          allow create: if isOwner(uid) &&
+                           isValidChatThread(request.resource.data, profileId, threadId);
+          allow update: if isOwner(uid) &&
+                           isValidChatThread(request.resource.data, profileId, threadId) &&
+                           createdAtNotModified();
+          allow delete: if isOwner(uid);
+
+          // 8. Messages Within an AI Chat Thread
+          match /messages/{messageId} {
+            allow read: if isOwner(uid);
+            allow create: if isOwner(uid) &&
+                             isValidChatMessage(request.resource.data, messageId);
+            allow update: if isOwner(uid) &&
+                             isValidChatMessage(request.resource.data, messageId) &&
+                             areImmutableFieldsUnchanged(['role']);
+            allow delete: if isOwner(uid);
+          }
+        }
+
+        // 9. Intelligent Health Memories (Synced from SQLite)
+        match /memories/{memoryId} {
+          allow read: if isOwner(uid);
+          allow create: if isOwner(uid) &&
+                           isValidHealthMemory(request.resource.data, profileId, memoryId);
+          allow update: if isOwner(uid) &&
+                           isValidHealthMemory(request.resource.data, profileId, memoryId) &&
+                           createdAtNotModified();
+          allow delete: if isOwner(uid);
+        }
       }
     }
 
-    // 7. Public Read-Only Pakistani Medicines Reference Dataset (No PII)
-    //    Managed exclusively via Admin SDK / backend seeding scripts.
+    // 10. Public Read-Only Pakistani Medicines Reference Dataset (No PII)
+    //     Managed exclusively via Admin SDK / backend seeding scripts.
     match /medicines/{medicineId} {
       allow read: if true;
       allow write: if false;
     }
 
-    // 8. Public Read-Only Curated Drug-Salt Interactions Dataset (No PII)
-    //    Managed exclusively via Admin SDK / backend seeding scripts.
+    // 11. Public Read-Only Curated Drug-Salt Interactions Dataset (No PII)
+    //     Managed exclusively via Admin SDK / backend seeding scripts.
     match /interactions/{pairId} {
       allow read: if true;
       allow write: if false;
     }
 
-    // 9. Default Deny-All Rule for Any Unmatched Path
+    // 12. Default Deny-All Rule for Any Unmatched Path
     match /{document=**} {
       allow read, write: if false;
     }

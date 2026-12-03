@@ -2,4 +2,5 @@
 <resources>
     <color name="ic_launcher_background">#137F6E</color>
     <color name="launch_background_color">#F5F7F6</color>
+    <color name="hecwa_notification_accent">#0D9488</color>
 </resources>

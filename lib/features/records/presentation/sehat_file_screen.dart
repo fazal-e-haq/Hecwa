@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'package:fl_chart/fl_chart.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -7,15 +7,18 @@ import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:uuid/uuid.dart';
+
 import '../../../core/ai/cloud_agent_service.dart';
 import '../../../core/ai/scan_analysis_models.dart';
 import '../../../core/models/hecwa_models.dart';
+import '../../../core/responsive/responsive_layout.dart';
 import '../../../core/services/image_compression_service.dart';
 import '../../../core/services/tracker_and_vital_analytics.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/theme/hecwa_colors.dart';
-import '../../../core/widgets/hecwa_common_widgets.dart';
+import '../../../core/utils/hecwa_id.dart';
+import '../../../core/widgets/app_widgets.dart';
+import '../../../core/widgets/hecwa_illustration.dart';
 
 /// Screen 8 — Complete Airy Sehat File:
 /// - Vitals Tab: Interactive `fl_chart` trend graphs (Sugar, BP, HbA1c, Cholesterol)
@@ -74,7 +77,9 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
 
       setState(() => _scanningMeter = true);
       final rawBytes = await picked.readAsBytes();
-      final compressed = await ImageCompressionService.compressForScan(rawBytes);
+      final compressed = await ImageCompressionService.compressForScan(
+        rawBytes,
+      );
 
       MeterReadingExtraction? extracted;
       try {
@@ -93,12 +98,9 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
       setState(() => _scanningMeter = false);
 
       if (extracted == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Could not auto-read meter digits right now — enter the reading below to confirm.',
-            ),
-          ),
+        AppSnackBar.warning(
+          context,
+          'Could not auto-read meter digits right now — enter the reading below to confirm.',
         );
       }
       await _openLogVitalSheet(
@@ -113,43 +115,34 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
     } catch (_) {
       if (mounted) {
         setState(() => _scanningMeter = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Unable to access camera or photo library.'),
-          ),
+        AppSnackBar.error(
+          context,
+          'Unable to access camera or photo library.',
         );
       }
     }
   }
 
   Future<void> _confirmDeleteScan(ScanRecord scan) async {
-    final confirmed = await showModalBottomSheet<bool>(
+    final confirmed = await AppBottomSheet.show<bool>(
       context: context,
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(24, 14, 24, 28),
+      builder: (ctx) => AppBottomSheet(
+        title: 'Delete Saved Scan?',
+        subtitle:
+            'This permanently deletes this scan record and image from this device, Cloud Firestore, and Firebase Storage.',
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SheetHandle(),
-            Text('Delete Saved Scan?', style: ctx.textStyles.headlineSmall),
-            const SizedBox(height: 8),
-            Text(
-              'This permanently deletes this scan record and image from this device, Cloud Firestore, and Firebase Storage.',
-              style: ctx.textStyles.bodyMedium,
-            ),
-            const SizedBox(height: 20),
-            FilledButton(
+            AppButton.danger(
               onPressed: () => Navigator.pop(ctx, true),
-              style: FilledButton.styleFrom(
-                backgroundColor: ctx.hecwaColors.dangerForeground,
-              ),
-              child: const Text('Delete Permanently'),
+              label: 'Delete Permanently',
+              expand: true,
             ),
             const SizedBox(height: 8),
-            TextButton(
+            AppButton.text(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
+              label: 'Cancel',
             ),
           ],
         ),
@@ -174,7 +167,8 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
     final l10n = ref.watch(l10nProvider);
     final settings = ref.watch(appSettingsProvider);
     final activeProfile = ref.watch(activeProfileProvider);
-    final vitals = ref.watch(activeProfileVitalsProvider).valueOrNull ?? const [];
+    final vitals =
+        ref.watch(activeProfileVitalsProvider).valueOrNull ?? const [];
     final scans = ref.watch(activeProfileScansProvider).valueOrNull ?? const [];
     final filteredScans = _filterScans(scans);
     final colors = context.colors;
@@ -184,34 +178,29 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
         .where((v) => v.type == _selectedVitalType)
         .toList();
 
-    return Scaffold(
-      backgroundColor: tokens.canvas,
-      appBar: AppBar(
-        leading: IconButton(
-          onPressed: () => context.go('/home'),
-          icon: const Icon(LucideIcons.arrowLeft, size: 21),
-        ),
-        title: Text(
-          activeProfile != null
-              ? '${activeProfile.name.split(' ').first}\'s Sehat File'
-              : l10n.t('nav_records'),
-        ),
-        actions: [
-          if (activeProfile != null)
-            TextButton.icon(
-              onPressed: () => _openLogVitalSheet(
-                context,
-                activeProfile,
-                initialType: _selectedVitalType,
-              ),
-              icon: const Icon(LucideIcons.plus, size: 17),
-              label: const Text('Log'),
+    return HecwaResponsiveLayout(
+      showBackButton: true,
+      onBack: () => context.go('/home'),
+      title: activeProfile != null
+          ? '${activeProfile.name.split(' ').first}\'s Sehat File'
+          : l10n.t('nav_records'),
+      selectedNavIndex: null,
+      scrollable: true,
+      actions: [
+        if (activeProfile != null)
+          AppButton.text(
+            compact: true,
+            onPressed: () => _openLogVitalSheet(
+              context,
+              activeProfile,
+              initialType: _selectedVitalType,
             ),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(22, 10, 22, 120),
+            icon: LucideIcons.plus,
+            label: 'Log',
+          ),
+      ],
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // 1. Clean Top Segmented Switcher (Vitals | Scans)
           Container(
@@ -251,8 +240,7 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
                   final selected = item.$1 == _selectedVitalType;
                   return Expanded(
                     child: GestureDetector(
-                      onTap: () =>
-                          setState(() => _selectedVitalType = item.$1),
+                      onTap: () => setState(() => _selectedVitalType = item.$1),
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 200),
                         padding: const EdgeInsets.symmetric(vertical: 9),
@@ -263,16 +251,15 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
                           borderRadius: BorderRadius.circular(999),
                         ),
                         alignment: Alignment.center,
-                        child: Text(
+                        child: AppText(
                           item.$2,
+                          variant: AppTextVariant.labelSmall,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: context.textStyles.labelSmall?.copyWith(
-                            color: selected
-                                ? colors.primary
-                                : tokens.textSecondary,
-                            fontWeight: FontWeight.w700,
-                          ),
+                          color: selected
+                              ? colors.primary
+                              : tokens.textSecondary,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                     ),
@@ -304,41 +291,37 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
 
             // 4. Chronological Vital Readings List
             if (vitalsOfSelectedType.isEmpty)
-              HecwaSurface(
+              AppCard(
                 padding: const EdgeInsets.all(24),
                 child: Column(
                   children: [
-                    const HecwaAssetSlot(
-                      assetPath: 'assets/illustrations/empty_records.png',
-                      label: 'No Readings for This Vital Yet',
-                      dimensionsHint: '400×300',
-                      width: 200,
-                      height: 136,
+                    const HecwaIllustration(
+                      artwork: HecwaArtwork.scan,
+                      height: 144,
                     ),
                     const SizedBox(height: 14),
-                    Text(
+                    AppText(
                       'No ${VitalTrendEvaluator.specFor(_selectedVitalType).label} logs yet',
-                      style: context.textStyles.titleMedium,
+                      variant: AppTextVariant.titleMedium,
                     ),
                     const SizedBox(height: 4),
-                    Text(
+                    const AppText(
                       'Tap Log or Scan Meter to save a baseline reading offline or online.',
+                      variant: AppTextVariant.bodyMedium,
                       textAlign: TextAlign.center,
-                      style: context.textStyles.bodyMedium,
                     ),
                   ],
                 ),
               )
             else ...[
-              Text(
+              AppText(
                 '${VitalTrendEvaluator.specFor(_selectedVitalType).label} History',
-                style: context.textStyles.titleLarge,
+                variant: AppTextVariant.titleLarge,
               ),
               const SizedBox(height: 12),
               ...vitalsOfSelectedType.map((v) {
-                final dateStr = DateFormat('d MMM · h:mm a').format(
-                  DateTime.fromMillisecondsSinceEpoch(v.takenAt),
-                );
+                final dateStr = DateFormat('d MMM · h:mm a')
+                    .format(DateTime.fromMillisecondsSinceEpoch(v.takenAt));
                 final elevated = VitalTrendEvaluator.isElevated(v);
                 final reading = v.type == 'bp' && v.secondaryValue != null
                     ? '${v.value.toInt()}/${v.secondaryValue!.toInt()}'
@@ -346,7 +329,7 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
 
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 10),
-                  child: HecwaSurface(
+                  child: AppCard(
                     radius: 22,
                     padding: const EdgeInsets.all(18),
                     child: Row(
@@ -375,54 +358,54 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
+                              AppText(
                                 '$dateStr · ${v.source}',
+                                variant: AppTextVariant.labelSmall,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: context.textStyles.labelSmall,
                               ),
                               const SizedBox(height: 3),
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                                  textBaseline: TextBaseline.alphabetic,
-                                  children: [
-                                    Flexible(
-                                      child: Text(
-                                        reading,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: context.textStyles.headlineSmall,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 5),
-                                    Text(
-                                      v.unit,
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.baseline,
+                                textBaseline: TextBaseline.alphabetic,
+                                children: [
+                                  Flexible(
+                                    child: AppText(
+                                      reading,
+                                      variant: AppTextVariant.headlineSmall,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: context.textStyles.bodyMedium,
                                     ),
-                                  ],
-                                ),
-                                if (v.note.isNotEmpty)
-                                  Text(
-                                    v.note,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  AppText(
+                                    v.unit,
+                                    variant: AppTextVariant.bodyMedium,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: context.textStyles.bodyMedium,
                                   ),
-                              ],
-                            ),
+                                ],
+                              ),
+                              if (v.note.isNotEmpty)
+                                AppText(
+                                  v.note,
+                                  variant: AppTextVariant.bodyMedium,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                            ],
                           ),
-                          const SizedBox(width: 8),
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 88),
-                            child: InlineStatusDot(
-                              label: elevated ? 'Monitor' : 'Normal',
-                              color: elevated
-                                  ? tokens.cautionForeground
-                                  : tokens.safeForeground,
-                            ),
+                        ),
+                        const SizedBox(width: 8),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 88),
+                          child: InlineStatusDot(
+                            label: elevated ? 'Monitor' : 'Normal',
+                            color: elevated
+                                ? tokens.cautionForeground
+                                : tokens.safeForeground,
                           ),
+                        ),
                       ],
                     ),
                   ),
@@ -431,54 +414,48 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
             ],
           ] else ...[
             // Scans Tab: Keyword Search Bar + Chronological List + One-Tap Delete
-            TextField(
+            AppTextField(
               controller: _scanSearchCtrl,
               onChanged: (_) => setState(() {}),
-              decoration: InputDecoration(
-                hintText: 'Search scans (sugar, CBC, Norvasc, clinic)...',
-                prefixIcon: Icon(
-                  LucideIcons.search,
-                  size: 19,
-                  color: tokens.textMuted,
-                ),
-                suffixIcon: _scanSearchCtrl.text.isNotEmpty
-                    ? IconButton(
-                        onPressed: () {
-                          _scanSearchCtrl.clear();
-                          setState(() {});
-                        },
-                        icon: const Icon(LucideIcons.x, size: 18),
-                      )
-                    : null,
-              ),
+              hintText: 'Search scans (sugar, CBC, Norvasc, clinic)...',
+              prefixIcon: LucideIcons.search,
+              suffixIcon: _scanSearchCtrl.text.isNotEmpty
+                  ? AppIconButton(
+                      compact: true,
+                      tooltip: 'Clear search',
+                      onPressed: () {
+                        _scanSearchCtrl.clear();
+                        setState(() {});
+                      },
+                      icon: LucideIcons.x,
+                      iconSize: 18,
+                    )
+                  : null,
             ),
             const SizedBox(height: 16),
 
             if (filteredScans.isEmpty)
-              HecwaSurface(
+              AppCard(
                 padding: const EdgeInsets.all(24),
                 child: Column(
                   children: [
-                    const HecwaAssetSlot(
-                      assetPath: 'assets/illustrations/empty_records.png',
-                      label: 'No Matching Scans',
-                      dimensionsHint: '400×300',
-                      width: 210,
+                    const HecwaIllustration(
+                      artwork: HecwaArtwork.scan,
                       height: 144,
                     ),
                     const SizedBox(height: 16),
-                    Text(
+                    AppText(
                       scans.isEmpty
-                          ? 'Scanned parchis & lab reports appear here'
+                          ? 'Scanned prescriptions and lab reports appear here'
                           : 'No scans match "${_scanSearchCtrl.text.trim()}"',
+                      variant: AppTextVariant.titleMedium,
                       textAlign: TextAlign.center,
-                      style: context.textStyles.titleMedium,
                     ),
                     if (scans.isEmpty) ...[
                       const SizedBox(height: 14),
-                      FilledButton(
+                      AppButton.primary(
                         onPressed: () => context.go('/scan'),
-                        child: const Text('Scan Document'),
+                        label: 'Scan Document',
                       ),
                     ],
                   ],
@@ -486,13 +463,13 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
               )
             else
               ...filteredScans.map((scan) {
-                final dateStr = DateFormat('d MMM yyyy').format(
-                  DateTime.fromMillisecondsSinceEpoch(scan.createdAt),
-                );
-                final clinicName =
-                    (scan.extracted['clinicOrLabName'] ?? '').toString();
-                final safetyLevel =
-                    (scan.safety['overallLevel'] ?? 'safe').toString();
+                final dateStr = DateFormat(
+                  'd MMM yyyy',
+                ).format(DateTime.fromMillisecondsSinceEpoch(scan.createdAt));
+                final clinicName = (scan.extracted['clinicOrLabName'] ?? '')
+                    .toString();
+                final safetyLevel = (scan.safety['overallLevel'] ?? 'safe')
+                    .toString();
                 final safetyColor = safetyLevel == 'danger'
                     ? tokens.dangerForeground
                     : safetyLevel == 'caution'
@@ -501,15 +478,16 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
 
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 12),
-                  child: HecwaSurface(
+                  child: AppCard(
                     radius: 22,
                     padding: const EdgeInsets.all(18),
                     onTap: () {
-                      ref.read(latestScanResultProvider.notifier).state =
-                          DocumentAnalysisResult.fromScanRecord(
-                            scan,
-                            language: settings.language.code,
-                          );
+                      ref
+                          .read(latestScanResultProvider.notifier)
+                          .state = DocumentAnalysisResult.fromScanRecord(
+                        scan,
+                        language: settings.language.code,
+                      );
                       context.push('/scan/result');
                     },
                     child: Column(
@@ -518,14 +496,13 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
                         Row(
                           children: [
                             Expanded(
-                              child: Text(
+                              child: AppText(
                                 '${scan.type.toUpperCase()} · $dateStr${clinicName.isNotEmpty ? ' · $clinicName' : ''}',
+                                variant: AppTextVariant.labelSmall,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: context.textStyles.labelSmall?.copyWith(
-                                  color: colors.primary,
-                                  fontWeight: FontWeight.w700,
-                                ),
+                                color: colors.primary,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
                             InlineStatusDot(
@@ -537,26 +514,24 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
                               color: safetyColor,
                             ),
                             const SizedBox(width: 6),
-                            IconButton(
+                            AppIconButton(
                               tooltip: 'Delete Scan',
-                              visualDensity: VisualDensity.compact,
+                              compact: true,
                               onPressed: () => _confirmDeleteScan(scan),
-                              icon: Icon(
-                                LucideIcons.trash2,
-                                size: 17,
-                                color: tokens.textMuted,
-                              ),
+                              icon: LucideIcons.trash2,
+                              iconSize: 17,
+                              color: tokens.textMuted,
                             ),
                           ],
                         ),
                         const SizedBox(height: 6),
-                        Text(
+                        AppText(
                           scan.summaryLocalized.isNotEmpty
                               ? scan.summaryLocalized
                               : scan.summaryEn,
+                          variant: AppTextVariant.bodyLarge,
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
-                          style: context.textStyles.bodyLarge,
                         ),
                       ],
                     ),
@@ -565,8 +540,6 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
               }),
           ],
 
-          const SizedBox(height: 16),
-          SubtleDisclaimerText(text: l10n.t('disclaimer')),
         ],
       ),
     );
@@ -588,52 +561,41 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
           : '',
     );
     final secondaryCtrl = TextEditingController(
-      text: initialSecondary != null
-          ? initialSecondary.toInt().toString()
-          : '',
+      text: initialSecondary != null ? initialSecondary.toInt().toString() : '',
     );
     final noteCtrl = TextEditingController(text: initialNote);
 
-    await showModalBottomSheet<void>(
+    await AppBottomSheet.show<void>(
       context: context,
-      isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => Padding(
-          padding: EdgeInsets.fromLTRB(
-            24,
-            14,
-            24,
-            MediaQuery.of(ctx).viewInsets.bottom + 28,
-          ),
+        builder: (ctx, setModalState) => AppBottomSheet(
+          title: source == 'photo'
+              ? 'Confirm Meter Reading'
+              : 'Log Vital Reading',
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const SheetHandle(),
-                Text(
-                  source == 'photo'
-                      ? 'Confirm Meter Reading'
-                      : 'Log Vital Reading',
-                  style: ctx.textStyles.headlineSmall,
-                ),
-                const SizedBox(height: 16),
                 DropdownButtonFormField<String>(
                   initialValue: type,
                   decoration: const InputDecoration(labelText: 'Vital Type'),
                   items: const [
                     DropdownMenuItem(
                       value: 'sugar',
-                      child: Text('Blood Sugar (mg/dL)'),
+                      child: AppText('Blood Sugar (mg/dL)'),
                     ),
                     DropdownMenuItem(
                       value: 'bp',
-                      child: Text('Blood Pressure (mmHg)'),
+                      child: AppText('Blood Pressure (mmHg)'),
                     ),
-                    DropdownMenuItem(value: 'hba1c', child: Text('HbA1c (%)')),
+                    DropdownMenuItem(
+                      value: 'hba1c',
+                      child: AppText('HbA1c (%)'),
+                    ),
                     DropdownMenuItem(
                       value: 'cholesterol',
-                      child: Text('Cholesterol (mg/dL)'),
+                      child: AppText('Cholesterol (mg/dL)'),
                     ),
                   ],
                   onChanged: (v) {
@@ -641,34 +603,29 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
                   },
                 ),
                 const SizedBox(height: 12),
-                TextField(
+                AppTextField(
                   controller: valueCtrl,
                   keyboardType: const TextInputType.numberWithOptions(
                     decimal: true,
                   ),
-                  decoration: InputDecoration(
-                    labelText: type == 'bp' ? 'Systolic (Top)' : 'Value',
-                  ),
+                  labelText: type == 'bp' ? 'Systolic (Top)' : 'Value',
                 ),
                 if (type == 'bp') ...[
                   const SizedBox(height: 12),
-                  TextField(
+                  AppTextField(
                     controller: secondaryCtrl,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Diastolic (Bottom)',
-                    ),
+                    labelText: 'Diastolic (Bottom)',
                   ),
                 ],
                 const SizedBox(height: 12),
-                TextField(
+                AppTextField(
                   controller: noteCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Note (e.g. Fasting morning)',
-                  ),
+                  labelText: 'Note (e.g. Fasting morning)',
                 ),
                 const SizedBox(height: 20),
-                FilledButton(
+                AppButton.primary(
+                  expand: true,
                   onPressed: () async {
                     final val = double.tryParse(valueCtrl.text.trim());
                     if (val == null || val <= 0) return;
@@ -679,7 +636,7 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
                       _ => 'mg/dL',
                     };
                     final record = VitalRecord(
-                      id: 'vital_${const Uuid().v4().substring(0, 8)}',
+                      id: HecwaId.prefixed('vital'),
                       profileId: profile.id,
                       type: type,
                       value: val,
@@ -698,7 +655,7 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
                     if (mounted) setState(() => _selectedVitalType = type);
                     if (ctx.mounted) Navigator.pop(ctx);
                   },
-                  child: const Text('Save Reading'),
+                  label: 'Save Reading',
                 ),
               ],
             ),
@@ -735,16 +692,16 @@ class _VitalTrendChartCard extends StatelessWidget {
     final chronological = List<VitalRecord>.from(vitals)
       ..sort((a, b) => a.takenAt.compareTo(b.takenAt));
 
-    final primarySpots = <FlSpot>[];
-    final secondarySpots = <FlSpot>[];
-    for (var i = 0; i < chronological.length; i++) {
-      primarySpots.add(FlSpot(i.toDouble(), chronological[i].value));
-      if (vitalType == 'bp' && chronological[i].secondaryValue != null) {
-        secondarySpots.add(
-          FlSpot(i.toDouble(), chronological[i].secondaryValue!),
-        );
-      }
-    }
+    final chartPoints = <VitalChartPoint>[
+      for (final v in chronological)
+        VitalChartPoint(
+          xLabel: DateFormat(
+            'd MMM',
+          ).format(DateTime.fromMillisecondsSinceEpoch(v.takenAt)),
+          primaryY: v.value,
+          secondaryY: vitalType == 'bp' ? v.secondaryValue : null,
+        ),
+    ];
 
     // Compute calm Y-axis bounds that always show the clinical danger threshold cleanly.
     double minY = spec.dangerThreshold * 0.5;
@@ -775,7 +732,7 @@ class _VitalTrendChartCard extends StatelessWidget {
             insight.latest.value % 1 == 0 ? 0 : 1,
           );
 
-    return HecwaSurface(
+    return AppCard(
       padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -790,36 +747,32 @@ class _VitalTrendChartCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(spec.label, style: context.textStyles.labelMedium),
+                  AppText(spec.label, variant: AppTextVariant.labelMedium),
                   const SizedBox(height: 4),
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.baseline,
                     textBaseline: TextBaseline.alphabetic,
                     children: [
-                      Text(
+                      AppText(
                         latestReadingStr,
-                        style: context.textStyles.displaySmall,
+                        variant: AppTextVariant.displaySmall,
                       ),
                       const SizedBox(width: 6),
-                      Text(
-                        spec.unit,
-                        style: context.textStyles.bodyMedium,
-                      ),
+                      AppText(spec.unit, variant: AppTextVariant.bodyMedium),
                     ],
                   ),
                   if (insight != null) ...[
                     const SizedBox(height: 4),
-                    Text(
+                    AppText(
                       insight.deltaLabel,
+                      variant: AppTextVariant.labelSmall,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: context.textStyles.labelSmall?.copyWith(
-                        color: insight.isElevated
-                            ? tokens.cautionForeground
-                            : tokens.safeForeground,
-                        fontWeight: FontWeight.w700,
-                      ),
+                      color: insight.isElevated
+                          ? tokens.cautionForeground
+                          : tokens.safeForeground,
+                      fontWeight: FontWeight.w700,
                     ),
                   ],
                 ],
@@ -855,11 +808,10 @@ class _VitalTrendChartCard extends StatelessWidget {
                           color: colors.primary,
                         ),
                       const SizedBox(width: 6),
-                      Text(
+                      AppText(
                         'Scan Meter',
-                        style: context.textStyles.labelMedium?.copyWith(
-                          color: colors.primary,
-                        ),
+                        variant: AppTextVariant.labelMedium,
+                        color: colors.primary,
                       ),
                     ],
                   ),
@@ -871,155 +823,14 @@ class _VitalTrendChartCard extends StatelessWidget {
           const SizedBox(height: 18),
 
           if (chronological.isNotEmpty)
-            SizedBox(
+            HecwaVitalLineChart(
+              points: chartPoints,
+              minY: minY,
+              maxY: maxY,
+              dangerThreshold: spec.dangerThreshold,
+              unit: spec.unit,
+              decimalY: vitalType == 'hba1c',
               height: 176,
-              child: LineChart(
-                LineChartData(
-                  minX: chronological.length == 1 ? -0.5 : 0,
-                  maxX: chronological.length == 1
-                      ? 0.5
-                      : (chronological.length - 1).toDouble(),
-                  minY: minY,
-                  maxY: maxY,
-                  gridData: FlGridData(
-                    show: true,
-                    drawVerticalLine: false,
-                    getDrawingHorizontalLine: (_) => FlLine(
-                      color: tokens.dividerSubtle,
-                      strokeWidth: 1,
-                    ),
-                  ),
-                  borderData: FlBorderData(show: false),
-                  extraLinesData: ExtraLinesData(
-                    horizontalLines: [
-                      HorizontalLine(
-                        y: spec.dangerThreshold,
-                        color: tokens.dangerForeground.withValues(alpha: 0.55),
-                        strokeWidth: 1.4,
-                        dashArray: const [6, 4],
-                        label: HorizontalLineLabel(
-                          show: true,
-                          alignment: Alignment.topRight,
-                          style: context.textStyles.labelSmall?.copyWith(
-                            color: tokens.dangerForeground,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                          ),
-                          labelResolver: (_) =>
-                              'Alert ${spec.dangerThreshold % 1 == 0 ? spec.dangerThreshold.toInt() : spec.dangerThreshold}',
-                        ),
-                      ),
-                    ],
-                  ),
-                  titlesData: FlTitlesData(
-                    topTitles: const AxisTitles(
-                      sideTitles: SideTitles(showTitles: false),
-                    ),
-                    rightTitles: const AxisTitles(
-                      sideTitles: SideTitles(showTitles: false),
-                    ),
-                    leftTitles: AxisTitles(
-                      sideTitles: SideTitles(
-                        showTitles: true,
-                        reservedSize: 38,
-                        getTitlesWidget: (val, _) => Text(
-                          vitalType == 'hba1c'
-                              ? val.toStringAsFixed(1)
-                              : val.toInt().toString(),
-                          style: context.textStyles.labelSmall?.copyWith(
-                            fontSize: 10,
-                          ),
-                        ),
-                      ),
-                    ),
-                    bottomTitles: AxisTitles(
-                      sideTitles: SideTitles(
-                        showTitles: true,
-                        interval: 1,
-                        reservedSize: 24,
-                        getTitlesWidget: (val, _) {
-                          final idx = val.round();
-                          if (val != idx.toDouble() ||
-                              idx < 0 ||
-                              idx >= chronological.length) {
-                            return const SizedBox.shrink();
-                          }
-                          final dt = DateTime.fromMillisecondsSinceEpoch(
-                            chronological[idx].takenAt,
-                          );
-                          return Padding(
-                            padding: const EdgeInsets.only(top: 6),
-                            child: Text(
-                              DateFormat('d MMM').format(dt),
-                              style: context.textStyles.labelSmall?.copyWith(
-                                fontSize: 10,
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ),
-                  lineTouchData: LineTouchData(
-                    touchTooltipData: LineTouchTooltipData(
-                      tooltipBorderRadius: BorderRadius.circular(12),
-                      getTooltipColor: (_) => tokens.textPrimary,
-                      getTooltipItems: (spots) => spots.map((s) {
-                        final formatted = vitalType == 'hba1c'
-                            ? s.y.toStringAsFixed(1)
-                            : s.y.toInt().toString();
-                        return LineTooltipItem(
-                          '$formatted ${spec.unit}',
-                          const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 12,
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ),
-                  lineBarsData: [
-                    LineChartBarData(
-                      spots: primarySpots,
-                      isCurved: chronological.length > 2,
-                      color: colors.primary,
-                      barWidth: 3,
-                      dotData: FlDotData(
-                        show: true,
-                        getDotPainter: (spot, _, _, _) => FlDotCirclePainter(
-                          radius: 4.5,
-                          color: Colors.white,
-                          strokeWidth: 2.5,
-                          strokeColor: spot.y >= spec.dangerThreshold
-                              ? tokens.dangerForeground
-                              : colors.primary,
-                        ),
-                      ),
-                      belowBarData: BarAreaData(
-                        show: true,
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            colors.primary.withValues(alpha: 0.16),
-                            colors.primary.withValues(alpha: 0.0),
-                          ],
-                        ),
-                      ),
-                    ),
-                    if (secondarySpots.isNotEmpty)
-                      LineChartBarData(
-                        spots: secondarySpots,
-                        isCurved: secondarySpots.length > 2,
-                        color: tokens.primaryGradientEnd.withValues(alpha: 0.7),
-                        barWidth: 2.2,
-                        dashArray: const [4, 4],
-                        dotData: const FlDotData(show: true),
-                      ),
-                  ],
-                ),
-              ),
             )
           else
             Padding(
@@ -1027,15 +838,16 @@ class _VitalTrendChartCard extends StatelessWidget {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(
+                    child: AppText(
                       spec.referenceNote,
-                      style: context.textStyles.bodyMedium,
+                      variant: AppTextVariant.bodyMedium,
                     ),
                   ),
                   if (onLogManual != null)
-                    TextButton(
+                    AppButton.text(
+                      compact: true,
                       onPressed: onLogManual,
-                      child: const Text('Add First'),
+                      label: 'Add First',
                     ),
                 ],
               ),
@@ -1043,13 +855,12 @@ class _VitalTrendChartCard extends StatelessWidget {
 
           if (insight != null) ...[
             const SizedBox(height: 12),
-            Text(
+            AppText(
               insight.guidanceNote,
-              style: context.textStyles.bodyMedium?.copyWith(
-                color: insight.isElevated
-                    ? tokens.cautionForeground
-                    : tokens.textSecondary,
-              ),
+              variant: AppTextVariant.bodyMedium,
+              color: insight.isElevated
+                  ? tokens.cautionForeground
+                  : tokens.textSecondary,
             ),
           ],
         ],
@@ -1083,15 +894,12 @@ class _SegmentBtn extends StatelessWidget {
             borderRadius: BorderRadius.circular(999),
           ),
           alignment: Alignment.center,
-          child: Text(
+          child: AppText(
             label,
+            variant: AppTextVariant.labelLarge,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: context.textStyles.labelLarge?.copyWith(
-              color: selected
-                  ? Colors.white
-                  : context.hecwaColors.textSecondary,
-            ),
+            color: selected ? Colors.white : context.hecwaColors.textSecondary,
           ),
         ),
       ),

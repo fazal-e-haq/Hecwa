@@ -10,9 +10,11 @@ import 'package:hecwa/core/services/hecwa_sync_service.dart';
 import 'package:hecwa/core/state/app_providers.dart';
 import 'package:hecwa/core/theme/app_theme.dart';
 import 'package:hecwa/core/widgets/hecwa_common_widgets.dart';
+import 'package:hecwa/core/widgets/navigation/bottomBar/bottom_bar.dart';
+import 'package:hecwa/features/shell/presentation/hecwa_shell_screen.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:hecwa/features/assistant/presentation/assistant_screen.dart';
 import 'package:hecwa/features/auth/presentation/auth_screen.dart';
-import 'package:hecwa/features/home/presentation/hecwa_pendulum_hero.dart';
 import 'package:hecwa/features/home/presentation/home_dashboard_screen.dart';
 import 'package:hecwa/features/onboarding/presentation/onboarding_screen.dart';
 import 'package:hecwa/features/profile/presentation/profile_settings_screen.dart';
@@ -71,7 +73,22 @@ void main() {
 
     tearDown(() async => db.close());
 
-    test('offline deterministic sample audit detects duplicate Metformin, Penicillin allergy & Rs. 300+ PKR savings', () async {
+    test('demo seeds local doses, diet and vitals and preserves edits when retried', () async {
+      final service = HecwaSyncService(localDb: db);
+      final profiles = await service.seedAmmiDemoFamily();
+      final ammi = profiles.singleWhere((p) => p.id == 'profile_ammi');
+      expect(ammi.dietGuide?['fruits'], isNotEmpty);
+      final meds = await db.getMedications(ammi.id);
+      expect(meds.expand((m) => m.times).length, greaterThan(1));
+      expect(await db.getVitals(ammi.id), isNotEmpty);
+      await db.upsertMedication(meds.first.copyWith(stock: 3));
+      await service.seedAmmiDemoFamily();
+      final restored = await db.getMedications(ammi.id);
+      expect(restored.length, meds.length);
+      expect(restored.singleWhere((m) => m.id == meds.first.id).stock, 3);
+    });
+
+    test('offline deterministic sample audit detects duplicate Metformin, Penicillin allergy without offline pricing', () async {
       final now = DateTime.now().millisecondsSinceEpoch;
       final ammi = FamilyProfile(
         id: 'qa_ammi',
@@ -118,7 +135,7 @@ void main() {
         result.safety.issues.any((i) => i.category == 'allergy_clash'),
         isTrue,
       );
-      expect(result.totalPotentialSavingsPkr, greaterThanOrEqualTo(300));
+      expect(result.totalPotentialSavingsPkr, 0);
       expect(result.unclearItems, isNotEmpty);
       expect(result.draftSchedule.length, 3);
     });
@@ -148,13 +165,14 @@ void main() {
       expect(await db.getUnsyncedCount(), 0);
     });
 
-    test('all 5 languages include non-empty safety disclaimer & 1122 emergency strings', () {
+    test('all 5 languages include clinician confirmation & Hecwa Assistant naming with zero 1122 strings', () {
       for (final lang in HecwaLanguage.values) {
         final l10n = HecwaL10n(lang);
-        expect(l10n.t('disclaimer'), isNotEmpty);
         expect(l10n.t('confirm_doctor'), isNotEmpty);
-        expect(l10n.t('emergency_1122'), contains('1122'));
+        expect(l10n.t('sehat_assistant'), isNotEmpty);
+        expect(l10n.t('sehat_assistant_sub'), isNot(contains('1122')));
       }
+      expect(HecwaL10n(HecwaLanguage.english).t('sehat_assistant'), 'Hecwa Assistant');
     });
 
     testWidgets(
@@ -172,7 +190,7 @@ void main() {
         final now = DateTime.now().millisecondsSinceEpoch;
 
         final screens = <Widget>[
-          const SplashScreen(autoNavigate: false),
+          const SplashScreen(),
           const OnboardingScreen(),
           const AuthScreen(),
           const HomeDashboardScreen(),
@@ -290,7 +308,7 @@ void main() {
               overrides: [sharedPrefsProvider.overrideWithValue(prefs)],
               child: MaterialApp(
                 theme: AppTheme.light(),
-                home: const SplashScreen(autoNavigate: false),
+                home: const SplashScreen(),
               ),
             ),
           );
@@ -322,7 +340,7 @@ void main() {
               isNull,
               reason: '${screen.runtimeType} overflow at viewport $vp',
             );
-            expect(find.byType(HecwaBrandLogo), findsOneWidget);
+            expect(find.byType(HecwaBrandLogo), findsNothing);
           }
         }
 
@@ -337,75 +355,227 @@ void main() {
       },
     );
 
+    test(
+      'Light & Dark themes enforce IBM Plex Sans exclusively with distinct clinical palettes',
+      () {
+        final light = AppTheme.light();
+        final dark = AppTheme.dark();
+
+        expect(light.brightness, Brightness.light);
+        expect(dark.brightness, Brightness.dark);
+        expect(light.textTheme.displaySmall?.fontFamily, 'IBMPlexSans');
+        expect(light.textTheme.bodyLarge?.fontFamily, 'IBMPlexSans');
+        expect(light.textTheme.labelSmall?.fontFamily, 'IBMPlexSans');
+        expect(dark.textTheme.displaySmall?.fontFamily, 'IBMPlexSans');
+        expect(dark.textTheme.bodyLarge?.fontFamily, 'IBMPlexSans');
+        expect(dark.textTheme.labelSmall?.fontFamily, 'IBMPlexSans');
+        expect(
+          dark.scaffoldBackgroundColor,
+          isNot(light.scaffoldBackgroundColor),
+        );
+      },
+    );
+
     testWidgets(
-      'HecwaPendulumHero swings, cycles headlines on tap/throw, and stays overflow-free across 360px, 860px & 1440px',
+      'HecwaBottomBar renders 4 tabs + HecwaAiFab with smooth down-then-up animation in Light, Dark & RTL',
       (tester) async {
-        final l10n = HecwaL10n(HecwaLanguage.english);
-        var navigatedTo = '';
+        SharedPreferences.setMockInitialValues({
+          'hecwa_lang': 'en',
+          'hecwa_theme_mode': 'dark',
+        });
+        final prefs = await SharedPreferences.getInstance();
 
-        for (final vp in const <Size>[
-          Size(360, 780),
-          Size(860, 720),
-          Size(1440, 900),
-        ]) {
-          tester.view.physicalSize = vp;
-          tester.view.devicePixelRatio = 1.0;
-
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: AppTheme.light(),
-              home: Scaffold(
-                body: HecwaPendulumHero(
-                  key: ValueKey(vp),
-                  l10n: l10n,
-                  isOnline: true,
-                  unsyncedCount: 0,
-                  activeFirstName: 'Ammi',
-                  activeRelation: 'Mother',
-                  savingsPkr: 322,
-                  onNavigate: (r) => navigatedTo = r,
-                  onSwitchProfile: () {},
-                  onEmergency1122: () {},
-                  onScrollToCare: () {},
-                ),
-              ),
-            ),
-          );
-
-          await tester.pump(const Duration(milliseconds: 250));
-          expect(find.text('HECWA GOT YOU.'), findsOneWidget);
-          expect(find.text('UNREADABLE PARCHI?'), findsOneWidget);
-          expect(
-            tester.takeException(),
-            isNull,
-            reason: 'Pendulum hero overflow at $vp',
-          );
-
-          // Tap backdrop to kick the pendulum and cycle to next clinical headline
-          await tester.tapAt(Offset(vp.width * 0.25, vp.height * 0.45));
-          await tester.pump(const Duration(milliseconds: 200));
-          expect(find.text('CAUGHT IN SECONDS.'), findsOneWidget);
-          expect(find.text('DUPLICATE SALTS?'), findsOneWidget);
-
-          // Drag and fling the hanging logo pendant
-          final pendant = find.bySemanticsLabel(
-            'Interactive swinging Hecwa logo',
-          );
-          expect(pendant, findsOneWidget);
-          await tester.fling(pendant, const Offset(120, -20), 900);
-          await tester.pump(const Duration(milliseconds: 300));
-          expect(tester.takeException(), isNull);
-        }
-
-        // Verify desktop nav pill navigates cleanly
-        await tester.tap(find.text('Scan').first);
-        await tester.pump(const Duration(milliseconds: 100));
-        expect(navigatedTo, '/scan');
-
+        tester.view.physicalSize = const Size(360, 780);
+        tester.view.devicePixelRatio = 1.0;
         addTearDown(() {
           tester.view.resetPhysicalSize();
           tester.view.resetDevicePixelRatio();
         });
+
+        int? selected = 0;
+        final items = const [
+          HecwaBottomBarItem(
+            icon: LucideIcons.house,
+            label: 'Home',
+            route: '/home',
+          ),
+          HecwaBottomBarItem(
+            icon: LucideIcons.scanLine,
+            label: 'Scan',
+            route: '/scan',
+          ),
+          HecwaBottomBarItem(
+            icon: LucideIcons.calendarCheck,
+            label: 'Tracker',
+            route: '/tracker',
+          ),
+          HecwaBottomBarItem(
+            icon: LucideIcons.userRound,
+            label: 'Profile',
+            route: '/profile',
+          ),
+        ];
+
+        // Verify shell wiring on mobile: 4 tabs + AI FAB
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [sharedPrefsProvider.overrideWithValue(prefs)],
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              darkTheme: AppTheme.dark(),
+              themeMode: ThemeMode.dark,
+              home: const HecwaShellScreen(
+                location: '/home',
+                child: SizedBox.expand(),
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.byType(HecwaBottomBar), findsOneWidget);
+        expect(find.byType(HecwaAiFab), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // Pump 2-phase animation (Phase 1 DOWN -> Phase 2 UP) + rapid mid-flight switch
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.dark(),
+            home: StatefulBuilder(
+              builder: (context, setState) {
+                return Scaffold(
+                  body: const SizedBox.expand(),
+                  bottomNavigationBar: HecwaBottomBar(
+                    items: items,
+                    selectedIndex: selected,
+                    onSelected: (i) => setState(() => selected = i),
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Tracker'));
+        await tester.pump(const Duration(milliseconds: 100)); // Phase 1: sink down
+        await tester.pump(const Duration(milliseconds: 160)); // Phase 2: rise up
+        // Rapid mid-animation tap to verify interruption safety
+        await tester.tap(find.text('Profile'));
+        await tester.pump(const Duration(milliseconds: 120));
+        await tester.pumpAndSettle();
+        expect(selected, 3);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Full 9-screen Dark Mode QA sweep renders cleanly at 360x780 in Pashto RTL + Bara Text (1.28x)',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({
+          'hecwa_lang': 'ps',
+          'hecwa_bara_text': true,
+          'hecwa_theme_mode': 'dark',
+        });
+        final prefs = await SharedPreferences.getInstance();
+
+        tester.view.physicalSize = const Size(360, 780);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final now = DateTime.now().millisecondsSinceEpoch;
+        final screens = <Widget>[
+          const SplashScreen(),
+          const OnboardingScreen(),
+          const AuthScreen(),
+          const HomeDashboardScreen(),
+          const ScanHubScreen(),
+          const TrackerScreen(),
+          const AssistantScreen(),
+          const SehatFileScreen(),
+          const ProfileSettingsScreen(),
+        ];
+
+        for (final screen in screens) {
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [
+                sharedPrefsProvider.overrideWithValue(prefs),
+                localDbProvider.overrideWithValue(db),
+                connectivityOnlineProvider.overrideWith((ref) => Stream.value(true)),
+                familyProfilesProvider.overrideWith(_QaFamilyNotifier.new),
+                activeProfileIdProvider.overrideWith((ref) => 'qa_ammi'),
+                activeProfileMedicationsProvider.overrideWith(
+                  (ref) async => [
+                    MedicationRecord(
+                      id: 'med_qa_dark',
+                      profileId: 'qa_ammi',
+                      brand: 'Glucophage',
+                      salt: 'Metformin',
+                      strength: '500mg',
+                      form: 'Tablet',
+                      doseCode: '1+0+1',
+                      times: const ['08:00', '20:00'],
+                      withFood: 'after_food',
+                      startDate: now,
+                      stock: 8,
+                      active: true,
+                      updatedAt: now,
+                    ),
+                  ],
+                ),
+                activeProfileDoseLogsProvider.overrideWith((ref) async => const []),
+                activeProfileVitalsProvider.overrideWith(
+                  (ref) async => [
+                    VitalRecord(
+                      id: 'v_qa_dark',
+                      profileId: 'qa_ammi',
+                      type: 'sugar',
+                      value: 162,
+                      unit: 'mg/dL',
+                      source: 'manual',
+                      takenAt: now,
+                      updatedAt: now,
+                    ),
+                  ],
+                ),
+                activeProfileScansProvider.overrideWith((ref) async => const []),
+                totalEstimatedPkrSavingsProvider.overrideWith((ref) async => 300),
+                unsyncedCountProvider.overrideWith((ref) async => 0),
+              ],
+              child: Consumer(
+                builder: (context, ref, _) {
+                  final settings = ref.watch(appSettingsProvider);
+                  return MaterialApp(
+                    theme: AppTheme.light(isRtl: settings.language.isRtl),
+                    darkTheme: AppTheme.dark(isRtl: settings.language.isRtl),
+                    themeMode: ThemeMode.dark,
+                    builder: (ctx, child) => Directionality(
+                      textDirection: settings.language.textDirection,
+                      child: MediaQuery(
+                        data: MediaQuery.of(ctx).copyWith(
+                          textScaler: TextScaler.linear(
+                            settings.textScaleFactor,
+                          ),
+                        ),
+                        child: child!,
+                      ),
+                    ),
+                    home: screen,
+                  );
+                },
+              ),
+            ),
+          );
+
+          await tester.pump(const Duration(milliseconds: 500));
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: 'Dark mode overflow/exception on ${screen.runtimeType}',
+          );
+        }
       },
     );
   });

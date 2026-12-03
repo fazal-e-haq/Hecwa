@@ -1,13 +1,19 @@
 import 'dart:async';
 import 'dart:convert';
+
+import 'dart:ui' show Color;
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
+
 import '../database/local_db.dart';
 import '../models/hecwa_models.dart';
+import 'reminder_time.dart';
 
 /// Pure deterministic notification ID & schedule time math (100% unit-testable).
 class NotificationScheduleCalculator {
@@ -44,8 +50,10 @@ class NotificationScheduleCalculator {
   static DateTime nextOccurrenceForTime(String hhmm, DateTime now) {
     final parts = hhmm.split(':');
     final hour = (int.tryParse(parts.first) ?? 8).clamp(0, 23);
-    final minute =
-        (parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0).clamp(0, 59);
+    final minute = (parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0).clamp(
+      0,
+      59,
+    );
     var scheduled = DateTime(now.year, now.month, now.day, hour, minute);
     if (!scheduled.isAfter(now)) {
       scheduled = scheduled.add(const Duration(days: 1));
@@ -78,6 +86,9 @@ class DoseNotificationEvent {
     required this.slotIndex,
     required this.actionId,
     this.profileName = '',
+    this.withFood = '',
+    this.snoozedUntil,
+    this.isPreview = false,
   });
 
   final String profileId;
@@ -88,6 +99,42 @@ class DoseNotificationEvent {
   final int slotIndex;
   final String actionId; // 'taken' | 'snooze' | 'skip' | 'open'
   final String profileName;
+  final String withFood;
+  final DateTime? snoozedUntil;
+  final bool isPreview;
+
+  String get title {
+    final medicine = [brand.trim(), strength.trim()].where((s) => s.isNotEmpty).join(' ');
+    return [if (profileName.trim().isNotEmpty) profileName.trim(), medicine.isEmpty ? 'Medicine reminder' : medicine].join(' · ');
+  }
+
+  String message({bool legacySnooze = false}) {
+    final time = formatDoseTime(slotTime);
+    final snooze = snoozedUntil;
+    final food = switch (withFood) {
+      'before_food' => 'Before food',
+      'after_food' => 'After food',
+      'with_food' => 'With food',
+      _ => '',
+    };
+    if (snooze != null) {
+      return 'Snoozed · ${reminderClock(snooze.hour, snooze.minute)}';
+    }
+    if (legacySnooze) {
+      return 'Snoozed · $time';
+    }
+    return [
+      if (isPreview) 'Test',
+      time,
+      food.isNotEmpty ? food : 'Take now',
+    ].join(' · ');
+  }
+
+  DoseNotificationEvent snoozedTo(DateTime time) => DoseNotificationEvent(
+    profileId: profileId, medId: medId, profileName: profileName, brand: brand,
+    strength: strength, slotTime: slotTime, slotIndex: slotIndex, actionId: 'open',
+    withFood: withFood, isPreview: isPreview, snoozedUntil: time,
+  );
 
   Map<String, dynamic> toPayloadMap() => {
     'profileId': profileId,
@@ -97,13 +144,24 @@ class DoseNotificationEvent {
     'slotTime': slotTime,
     'slotIndex': slotIndex,
     'profileName': profileName,
+    'withFood': withFood,
+    if (isPreview) 'preview': true,
+    if (snoozedUntil != null) 'snoozedUntil': snoozedUntil!.millisecondsSinceEpoch,
   };
 
-  static DoseNotificationEvent? fromResponse(NotificationResponse response) {
-    final raw = response.payload;
+  static DoseNotificationEvent? fromResponse(NotificationResponse response) =>
+      fromPayload(response.payload, actionId: response.actionId ?? '');
+
+  static DoseNotificationEvent? fromPayload(String? raw, {String actionId = 'open', String legacyBody = ''}) {
     if (raw == null || raw.isEmpty) return null;
     try {
       final map = jsonDecode(raw) as Map<String, dynamic>;
+      if (map['profileId'] is! String ||
+          map['medId'] is! String ||
+          parseDoseTime(map['slotTime'] as String? ?? '') == null) {
+        return null;
+      }
+      final legacyFood = RegExp(r' · (before food|after food|with food)\. Tap ').firstMatch(legacyBody)?.group(1);
       return DoseNotificationEvent(
         profileId: map['profileId'] as String? ?? '',
         medId: map['medId'] as String? ?? '',
@@ -112,9 +170,10 @@ class DoseNotificationEvent {
         slotTime: map['slotTime'] as String? ?? '08:00',
         slotIndex: (map['slotIndex'] as num?)?.toInt() ?? 0,
         profileName: map['profileName'] as String? ?? '',
-        actionId: (response.actionId ?? '').isNotEmpty
-            ? response.actionId!
-            : 'open',
+        withFood: map['withFood'] as String? ?? legacyFood?.replaceAll(' ', '_') ?? '',
+        isPreview: map['preview'] == true,
+        snoozedUntil: map['snoozedUntil'] is int ? DateTime.fromMillisecondsSinceEpoch(map['snoozedUntil'] as int) : null,
+        actionId: actionId.isEmpty ? 'open' : actionId,
       );
     } catch (_) {
       return null;
@@ -138,7 +197,7 @@ Future<void> hecwaBackgroundNotificationHandler(
     return;
   }
 
-  if (event.actionId != 'taken' && event.actionId != 'skip') return;
+  if (event.isPreview || (event.actionId != 'taken' && event.actionId != 'skip')) return;
 
   try {
     final localDb = createPlatformLocalDb();
@@ -185,10 +244,14 @@ class HecwaNotificationService {
 
   static final HecwaNotificationService instance = HecwaNotificationService._();
 
+  // Medication and snooze IDs occupy the low 30 bits.
+  static const _previewId = 0x60000002;
+  static const _accent = Color(0xFF0D9488);
+
   static const String _channelId = 'hecwa_dose_reminders';
   static const String _channelName = 'Medicine Reminders';
   static const String _channelDesc =
-      'Daily Subah, Dopahar, and Raat medication alarms with Taken, Snooze, and Skip actions.';
+      'Reminders for your scheduled doses.';
 
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
@@ -202,8 +265,14 @@ class HecwaNotificationService {
 
   Stream<DoseNotificationEvent> get actionStream => _actionController.stream;
 
-  Future<void> init() async {
-    if (_initialized || !isSupportedPlatform) return;
+  Future<void>? _initializing;
+
+  Future<void> init() {
+    if (_initialized || !isSupportedPlatform) return Future.value();
+    return _initializing ??= _initialize().whenComplete(() { _initializing = null; });
+  }
+
+  Future<void> _initialize() async {
 
     try {
       tz_data.initializeTimeZones();
@@ -222,7 +291,7 @@ class HecwaNotificationService {
         tz.setLocalLocation(tz.getLocation('Asia/Karachi'));
       }
 
-      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      const androidInit = AndroidInitializationSettings('ic_stat_hecwa');
       const settings = InitializationSettings(android: androidInit);
 
       await _plugin.initialize(
@@ -246,14 +315,68 @@ class HecwaNotificationService {
           enableVibration: true,
         ),
       );
+      await _refreshLegacyDoseAlerts();
       _initialized = true;
     } catch (e) {
       debugPrint('NotificationService init skipped: $e');
     }
   }
 
-  /// Requests Android 13+ notification and exact alarm permissions when the user
-  /// confirms their first medication schedule (human-in-the-loop timing).
+  // Replace the copy on existing daily alarms under their original IDs. Older
+  // one-shot snoozes have no stored trigger time, so preserve their delivery.
+  Future<void> _refreshLegacyDoseAlerts() async {
+    try {
+      final now = DateTime.now();
+      for (final request in await _plugin.pendingNotificationRequests()) {
+        final event = DoseNotificationEvent.fromPayload(request.payload, legacyBody: request.body ?? '');
+        if (event == null || request.id != NotificationScheduleCalculator.notificationIdFor(event.medId, event.slotIndex)) continue;
+        if (request.title == event.title && request.body == event.message()) continue;
+        final next = NotificationScheduleCalculator.nextOccurrenceForTime(event.slotTime, now);
+        await _zonedScheduleWithFallback(id: request.id, title: event.title, body: event.message(),
+          scheduledDate: tz.TZDateTime.from(next, tz.local), payload: jsonEncode(event.toPayloadMap()), repeatDaily: true);
+      }
+    } catch (e) {
+      debugPrint('Could not refresh an existing reminder: $e');
+    }
+  }
+
+  Future<bool?> notificationsEnabled() async {
+    if (!isSupportedPlatform) return null;
+    await init();
+    if (!_initialized) return null;
+    final android = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    final enabled = await android?.areNotificationsEnabled();
+    if (enabled != true) return enabled;
+    final channels = await android?.getNotificationChannels();
+    final doses = channels?.where((c) => c.id == _channelId).firstOrNull;
+    return doses?.importance != Importance.none;
+  }
+
+  Future<bool> openNotificationSettings() async {
+    if (!isSupportedPlatform) return false;
+    return await const MethodChannel('hecwa/notification_settings').invokeMethod<bool>('open') ?? false;
+  }
+
+  Future<List<({String title, String body})>> pendingReminders(String profileId) async {
+    if (!isSupportedPlatform) return [];
+    await init();
+    final now = DateTime.now();
+    final reminders = <({DateTime due, String title, String body})>[];
+    for (final request in await _plugin.pendingNotificationRequests()) {
+      final event = DoseNotificationEvent.fromPayload(request.payload, legacyBody: request.body ?? '');
+      if (event == null || event.profileId != profileId || event.isPreview) continue;
+      final isSnooze = request.id == NotificationScheduleCalculator.snoozeIdFor(event.medId, event.slotIndex);
+      final due = event.snoozedUntil ?? (isSnooze ? now : NotificationScheduleCalculator.nextOccurrenceForTime(event.slotTime, now));
+      reminders.add((due: due, title: event.title, body: event.message(legacySnooze: isSnooze)));
+    }
+    reminders.sort((a, b) {
+      final byTime = a.due.compareTo(b.due);
+      return byTime != 0 ? byTime : a.title.compareTo(b.title);
+    });
+    return [for (final reminder in reminders) (title: reminder.title, body: reminder.body)];
+  }
+
+  /// Requests notification and exact alarm permissions when a schedule is confirmed.
   Future<void> requestPermissionsIfNeeded() async {
     if (!isSupportedPlatform) return;
     await init();
@@ -275,7 +398,7 @@ class HecwaNotificationService {
     if (event.actionId == 'snooze') {
       unawaited(scheduleSnoozeFromEvent(event));
     }
-    _actionController.add(event);
+    if (!event.isPreview) _actionController.add(event);
   }
 
   NotificationDetails _buildDoseDetails({String? bigText}) {
@@ -284,9 +407,11 @@ class HecwaNotificationService {
         _channelId,
         _channelName,
         channelDescription: _channelDesc,
+        icon: 'ic_stat_hecwa',
         importance: Importance.max,
         priority: Priority.high,
-        ticker: 'Hecwa Medicine Reminder',
+        color: _accent,
+        ticker: 'Dose reminder',
         category: AndroidNotificationCategory.alarm,
         styleInformation: bigText != null
             ? BigTextStyleInformation(bigText)
@@ -327,45 +452,34 @@ class HecwaNotificationService {
     if (!med.active || med.times.isEmpty) return;
 
     final now = DateTime.now();
-    final firstName = (profileName ?? '').split(' ').first;
-    final prefix = firstName.isNotEmpty ? '$firstName · ' : '';
-
     for (var i = 0; i < med.times.length && i < 6; i++) {
       final hhmm = med.times[i];
-      final period = NotificationScheduleCalculator.periodLabelForTime(hhmm);
+      if (parseDoseTime(hhmm) == null) continue;
       final nextDate = NotificationScheduleCalculator.nextOccurrenceForTime(
         hhmm,
         now,
       );
       final tzDate = tz.TZDateTime.from(nextDate, tz.local);
       final id = NotificationScheduleCalculator.notificationIdFor(med.id, i);
-      final foodLabel = med.withFood.replaceAll('_', ' ');
-      final body =
-          '$period dose ($hhmm) · ${med.salt} · $foodLabel. Tap Taken, Snooze, or Skip.';
-
-      final payload = jsonEncode(
-        DoseNotificationEvent(
-          profileId: med.profileId,
-          medId: med.id,
-          brand: med.brand,
-          strength: med.strength,
-          slotTime: hhmm,
-          slotIndex: i,
-          actionId: 'open',
-          profileName: profileName ?? '',
-        ).toPayloadMap(),
-      );
-
+      final event = _doseEvent(med, profileName, i);
       await _zonedScheduleWithFallback(
         id: id,
-        title: '$prefix${med.brand} ${med.strength}',
-        body: body,
+        title: event.title,
+        body: event.message(),
         scheduledDate: tzDate,
-        payload: payload,
+        payload: jsonEncode(event.toPayloadMap()),
         repeatDaily: true,
       );
     }
   }
+
+  DoseNotificationEvent _doseEvent(MedicationRecord med, String? profileName, int slot, {bool preview = false}) =>
+      DoseNotificationEvent(
+        profileId: med.profileId, medId: med.id, profileName: profileName ?? '',
+        brand: med.brand.trim().isEmpty ? med.salt : med.brand, strength: med.strength,
+        slotTime: med.times[slot], slotIndex: slot, actionId: 'open', withFood: med.withFood,
+        isPreview: preview,
+      );
 
   Future<void> _zonedScheduleWithFallback({
     required int id,
@@ -412,17 +526,13 @@ class HecwaNotificationService {
       event.medId,
       event.slotIndex,
     );
-    final prefix = event.profileName.isNotEmpty
-        ? '${event.profileName.split(' ').first} · '
-        : '';
-
+    final snoozed = event.snoozedTo(target);
     await _zonedScheduleWithFallback(
-      id: snoozeId,
-      title: 'Snoozed: $prefix${event.brand} ${event.strength}',
-      body:
-          'Reminder after 15 minutes (${event.slotTime} dose). Tap Taken or Skip.',
+      id: event.isPreview ? _previewId : snoozeId,
+      title: snoozed.title,
+      body: snoozed.message(),
       scheduledDate: tzDate,
-      payload: jsonEncode(event.toPayloadMap()),
+      payload: jsonEncode(snoozed.toPayloadMap()),
       repeatDaily: false,
     );
   }
@@ -434,33 +544,20 @@ class HecwaNotificationService {
     String? profileName,
   }) async {
     if (!isSupportedPlatform) return false;
-    await requestPermissionsIfNeeded();
-    final hhmm = med.times.isNotEmpty ? med.times.first : '08:00';
-    final period = NotificationScheduleCalculator.periodLabelForTime(hhmm);
-    final firstName = (profileName ?? '').split(' ').first;
-    final prefix = firstName.isNotEmpty ? '$firstName · ' : '';
-    final body =
-        '$period dose ($hhmm) · ${med.salt} · ${med.withFood.replaceAll('_', ' ')}. Tap Taken, Snooze 15m, or Skip.';
-
-    final payload = jsonEncode(
-      DoseNotificationEvent(
-        profileId: med.profileId,
-        medId: med.id,
-        brand: med.brand,
-        strength: med.strength,
-        slotTime: hhmm,
-        slotIndex: 0,
-        actionId: 'open',
-        profileName: profileName ?? '',
-      ).toPayloadMap(),
-    );
-
+    final slot = med.times.indexWhere((time) => parseDoseTime(time) != null);
+    if (slot < 0) return false;
+    await init();
+    if (!_initialized) return false;
+    final android = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    if (await android?.requestNotificationsPermission() == false || await notificationsEnabled() == false) return false;
+    final event = _doseEvent(med, profileName, slot, preview: true);
+    final body = event.message();
     await _plugin.show(
-      id: NotificationScheduleCalculator.notificationIdFor(med.id, 0),
-      title: '$prefix${med.brand} ${med.strength}',
+      id: _previewId,
+      title: event.title,
       body: body,
       notificationDetails: _buildDoseDetails(bigText: body),
-      payload: payload,
+      payload: jsonEncode(event.toPayloadMap()),
     );
     return true;
   }
@@ -468,7 +565,9 @@ class HecwaNotificationService {
   Future<void> cancelMedicationReminders(String medId) async {
     if (!isSupportedPlatform) return;
     await init();
-    for (final id in NotificationScheduleCalculator.allIdsForMedication(medId)) {
+    for (final id in NotificationScheduleCalculator.allIdsForMedication(
+      medId,
+    )) {
       await _plugin.cancel(id: id);
     }
   }

@@ -42,10 +42,20 @@ class LocalDbMobile implements LocalDbRepository {
     final dbPath = customDbPath ?? p.join(await getDatabasesPath(), 'hecwa_local.db');
     _db = await openDatabase(
       dbPath,
-      version: 1,
+      version: 3,
       onCreate: (db, version) async {
         await _createTables(db);
+        await _createMemoryAndChatTables(db);
+        await _createPerformanceIndexes(db);
         await _seedDatasets(db);
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await _createPerformanceIndexes(db);
+        }
+        if (oldVersion < 3) {
+          await _createMemoryAndChatTables(db);
+        }
       },
     );
     // Ensure seeded even if an empty DB was opened during tests.
@@ -170,13 +180,73 @@ class LocalDbMobile implements LocalDbRepository {
     ''');
 
     await db.execute(
-      'CREATE INDEX idx_medicines_salt ON medicines(LOWER(salt));',
+      'CREATE INDEX IF NOT EXISTS idx_medicines_salt ON medicines(LOWER(salt));',
     );
     await db.execute(
-      'CREATE INDEX idx_medications_profile ON medications(profile_id);',
+      'CREATE INDEX IF NOT EXISTS idx_medications_profile ON medications(profile_id);',
     );
     await db.execute(
-      'CREATE INDEX idx_vitals_profile ON vitals(profile_id, taken_at);',
+      'CREATE INDEX IF NOT EXISTS idx_vitals_profile ON vitals(profile_id, taken_at);',
+    );
+  }
+
+  Future<void> _createPerformanceIndexes(Database db) async {
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_dose_logs_profile_sched ON dose_logs(profile_id, scheduled_at);',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_scans_profile_created ON scans(profile_id, created_at);',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_medications_unsynced ON medications(is_synced);',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_dose_logs_unsynced ON dose_logs(is_synced);',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_vitals_unsynced ON vitals(is_synced);',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_scans_unsynced ON scans(is_synced);',
+    );
+  }
+
+  Future<void> _createMemoryAndChatTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS health_memories (
+        id TEXT PRIMARY KEY,
+        profile_id TEXT NOT NULL,
+        category TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        status TEXT DEFAULT 'active',
+        recorded_date TEXT NOT NULL,
+        is_sensitive INTEGER DEFAULT 0,
+        user_confirmed INTEGER DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        is_synced INTEGER DEFAULT 0
+      );
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS chat_threads (
+        id TEXT PRIMARY KEY,
+        profile_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        preview TEXT,
+        message_count INTEGER DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_health_memories_profile ON health_memories(profile_id, updated_at);',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_health_memories_unsynced ON health_memories(is_synced);',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_chat_threads_profile ON chat_threads(profile_id, updated_at);',
     );
   }
 
@@ -234,6 +304,8 @@ class LocalDbMobile implements LocalDbRepository {
       await txn.delete('dose_logs', where: 'profile_id = ?', whereArgs: [profileId]);
       await txn.delete('vitals', where: 'profile_id = ?', whereArgs: [profileId]);
       await txn.delete('scans', where: 'profile_id = ?', whereArgs: [profileId]);
+      await txn.delete('health_memories', where: 'profile_id = ?', whereArgs: [profileId]);
+      await txn.delete('chat_threads', where: 'profile_id = ?', whereArgs: [profileId]);
     });
   }
 
@@ -347,42 +419,60 @@ class LocalDbMobile implements LocalDbRepository {
   }
 
   @override
-  Future<List<MedicineCatalogItem>> findSameSaltAlternatives({
-    required String salt,
-    String? strength,
-    String? form,
-  }) async {
+  Future<List<HealthMemoryRecord>> getHealthMemories(String profileId) async {
     final db = await _database;
-    final cleanSalt = salt.trim().toLowerCase();
-    final whereParts = <String>['LOWER(salt) = ?'];
-    final args = <Object>[cleanSalt];
-
-    if (strength != null && strength.trim().isNotEmpty) {
-      whereParts.add('LOWER(strength) = ?');
-      args.add(strength.trim().toLowerCase());
-    }
-    if (form != null && form.trim().isNotEmpty) {
-      whereParts.add('LOWER(form) LIKE ?');
-      args.add('%${form.trim().toLowerCase()}%');
-    }
-
-    var rows = await db.query(
-      'medicines',
-      where: whereParts.join(' AND '),
-      whereArgs: args,
-      orderBy: 'official_price_pkr ASC',
+    final rows = await db.query(
+      'health_memories',
+      where: 'profile_id = ?',
+      whereArgs: [profileId],
+      orderBy: 'updated_at DESC',
     );
+    return rows.map(HealthMemoryRecord.fromSqliteMap).toList();
+  }
 
-    if (rows.isEmpty && (strength != null || form != null)) {
-      rows = await db.query(
-        'medicines',
-        where: 'LOWER(salt) = ?',
-        whereArgs: [cleanSalt],
-        orderBy: 'official_price_pkr ASC',
-      );
-    }
+  @override
+  Future<void> upsertHealthMemory(HealthMemoryRecord memory) async {
+    final db = await _database;
+    await db.insert(
+      'health_memories',
+      memory.toSqliteMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
 
-    return rows.map(MedicineCatalogItem.fromSqliteMap).toList();
+  @override
+  Future<void> deleteHealthMemory(String memoryId) async {
+    final db = await _database;
+    await db.delete('health_memories', where: 'id = ?', whereArgs: [memoryId]);
+  }
+
+  @override
+  Future<List<LocalChatThreadRecord>> getChatThreads(String profileId) async {
+    final db = await _database;
+    final rows = await db.query(
+      'chat_threads',
+      where: 'profile_id = ?',
+      whereArgs: [profileId],
+      orderBy: 'updated_at DESC',
+      limit: 40,
+    );
+    return rows.map(LocalChatThreadRecord.fromSqliteMap).toList();
+  }
+
+  @override
+  Future<void> upsertChatThread(LocalChatThreadRecord thread) async {
+    final db = await _database;
+    await db.insert(
+      'chat_threads',
+      thread.toSqliteMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  @override
+  Future<void> deleteChatThread(String threadId) async {
+    final db = await _database;
+    await db.delete('chat_threads', where: 'id = ?', whereArgs: [threadId]);
   }
 
   @override
@@ -427,21 +517,18 @@ class LocalDbMobile implements LocalDbRepository {
   @override
   Future<int> getUnsyncedCount() async {
     final db = await _database;
-    int total = 0;
-    for (final table in const [
-      'profiles',
-      'medications',
-      'dose_logs',
-      'vitals',
-      'scans',
-    ]) {
-      total +=
-          Sqflite.firstIntValue(
-            await db.rawQuery('SELECT COUNT(*) FROM $table WHERE is_synced = 0'),
-          ) ??
-          0;
-    }
-    return total;
+    return Sqflite.firstIntValue(
+          await db.rawQuery('''
+            SELECT
+              (SELECT COUNT(*) FROM profiles WHERE is_synced = 0) +
+              (SELECT COUNT(*) FROM medications WHERE is_synced = 0) +
+              (SELECT COUNT(*) FROM dose_logs WHERE is_synced = 0) +
+              (SELECT COUNT(*) FROM vitals WHERE is_synced = 0) +
+              (SELECT COUNT(*) FROM scans WHERE is_synced = 0) +
+              (SELECT COUNT(*) FROM health_memories WHERE is_synced = 0 AND user_confirmed = 1)
+          '''),
+        ) ??
+        0;
   }
 
   @override
@@ -480,6 +567,16 @@ class LocalDbMobile implements LocalDbRepository {
   }
 
   @override
+  Future<List<HealthMemoryRecord>> getUnsyncedHealthMemories() async {
+    final db = await _database;
+    final rows = await db.query(
+      'health_memories',
+      where: 'is_synced = 0 AND user_confirmed = 1',
+    );
+    return rows.map(HealthMemoryRecord.fromSqliteMap).toList();
+  }
+
+  @override
   Future<void> markRecordSynced(String table, String id) async {
     final db = await _database;
     await db.update(
@@ -499,6 +596,8 @@ class LocalDbMobile implements LocalDbRepository {
       await txn.delete('dose_logs');
       await txn.delete('vitals');
       await txn.delete('scans');
+      await txn.delete('health_memories');
+      await txn.delete('chat_threads');
     });
   }
 

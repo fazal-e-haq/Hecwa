@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+
 import '../models/hecwa_models.dart';
 
 class AgentTraceEntry {
@@ -159,7 +160,8 @@ class ExtractedMedicineItem {
       strength: (map['strength'] ?? '').toString(),
       form: (map['form'] ?? 'Tablet').toString(),
       doseCode: (map['doseCode'] ?? 'OD').toString(),
-      doseExplanationLocalized: (map['doseExplanationLocalized'] ?? '').toString(),
+      doseExplanationLocalized: (map['doseExplanationLocalized'] ?? '')
+          .toString(),
       foodTiming: (map['foodTiming'] ?? 'after_food').toString(),
       durationDays: (map['durationDays'] is num)
           ? (map['durationDays'] as num).toInt()
@@ -499,9 +501,7 @@ class DocumentAnalysisResult {
           ? (map['totalPotentialSavingsPkr'] as num).toInt()
           : 0,
       trace: _mapList(map['trace']).map(AgentTraceEntry.fromMap).toList(),
-      disclaimer: (map['disclaimer'] ??
-              'This information is for guidance only — always consult a qualified doctor or pharmacist.')
-          .toString(),
+      disclaimer: (map['disclaimer'] ?? '').toString(),
       imageBytes: imageBytes,
       imageAssetPath: imageAssetPath,
       imageUrl: imageUrl,
@@ -537,16 +537,14 @@ class DocumentAnalysisResult {
           .toList(),
       safety: SafetyAuditSummary.fromMap(record.safety),
       draftSchedule: const [],
-      totalPotentialSavingsPkr:
-          (extracted['totalPotentialSavingsPkr'] is num)
-              ? (extracted['totalPotentialSavingsPkr'] as num).toInt()
-              : 0,
+      totalPotentialSavingsPkr: (extracted['totalPotentialSavingsPkr'] is num)
+          ? (extracted['totalPotentialSavingsPkr'] as num).toInt()
+          : 0,
       trace: record.trace
           .whereType<Map<String, dynamic>>()
           .map(AgentTraceEntry.fromMap)
           .toList(),
-      disclaimer:
-          'This information is for guidance only — always consult a qualified doctor or pharmacist.',
+      disclaimer: '',
       imageAssetPath: isAsset ? record.imageUrl : null,
       imageUrl: isAsset ? '' : record.imageUrl,
     );

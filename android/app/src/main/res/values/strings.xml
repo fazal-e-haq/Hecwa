@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_ask_hecwa_short">Ask Hecwa</string>
+    <string name="shortcut_ask_hecwa_long">Ask Hecwa by voice</string>
+    <string name="qs_ask_hecwa_label">Ask Hecwa</string>
+    <string name="qs_ask_hecwa_subtitle">Voice assistant</string>
+</resources>

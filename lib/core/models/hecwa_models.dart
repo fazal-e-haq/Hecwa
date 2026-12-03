@@ -756,6 +756,185 @@ class ScanRecord {
   }
 }
 
+/// Intelligent structured health memory extracted from natural AI conversations
+/// (`users/{uid}/profiles/{profileId}/memories/{memoryId}` + SQLite `health_memories`).
+class HealthMemoryRecord {
+  const HealthMemoryRecord({
+    required this.id,
+    required this.profileId,
+    required this.category,
+    required this.topic,
+    required this.summary,
+    this.status = 'active',
+    required this.recordedDate,
+    this.isSensitive = false,
+    this.userConfirmed = true,
+    required this.createdAt,
+    required this.updatedAt,
+    this.isSynced = false,
+  });
+
+  final String id;
+  final String profileId;
+  final String category; // symptom | profile_update | condition | allergy | preference | note
+  final String topic;
+  final String summary;
+  final String status; // active | improved | resolved | updated
+  final String recordedDate; // YYYY-MM-DD
+  final bool isSensitive;
+  final bool userConfirmed;
+  final int createdAt;
+  final int updatedAt;
+  final bool isSynced;
+
+  HealthMemoryRecord copyWith({
+    String? summary,
+    String? status,
+    String? recordedDate,
+    bool? isSensitive,
+    bool? userConfirmed,
+    int? updatedAt,
+    bool? isSynced,
+  }) {
+    return HealthMemoryRecord(
+      id: id,
+      profileId: profileId,
+      category: category,
+      topic: topic,
+      summary: summary ?? this.summary,
+      status: status ?? this.status,
+      recordedDate: recordedDate ?? this.recordedDate,
+      isSensitive: isSensitive ?? this.isSensitive,
+      userConfirmed: userConfirmed ?? this.userConfirmed,
+      createdAt: createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      isSynced: isSynced ?? this.isSynced,
+    );
+  }
+
+  Map<String, dynamic> toFirestore() => {
+    'id': id,
+    'profileId': profileId,
+    'category': category,
+    'topic': topic,
+    'summary': summary,
+    'status': status,
+    'recordedDate': recordedDate,
+    'isSensitive': isSensitive,
+    'userConfirmed': userConfirmed,
+    'createdAt': _toIsoDate(createdAt),
+    'updatedAt': _toIsoDate(updatedAt),
+  };
+
+  factory HealthMemoryRecord.fromFirestore(
+    String id,
+    String profileId,
+    Map<String, dynamic> data,
+  ) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final created = data['createdAt'] != null
+        ? _intTimestamp(data['createdAt'])
+        : now;
+    return HealthMemoryRecord(
+      id: id,
+      profileId: profileId,
+      category: (data['category'] ?? 'note').toString(),
+      topic: (data['topic'] ?? 'health').toString(),
+      summary: (data['summary'] ?? '').toString(),
+      status: (data['status'] ?? 'active').toString(),
+      recordedDate:
+          (data['recordedDate'] ??
+                  DateTime.fromMillisecondsSinceEpoch(
+                    created,
+                  ).toIso8601String().substring(0, 10))
+              .toString(),
+      isSensitive: data['isSensitive'] == true,
+      userConfirmed: data['userConfirmed'] != false,
+      createdAt: created,
+      updatedAt: data['updatedAt'] != null
+          ? _intTimestamp(data['updatedAt'])
+          : created,
+      isSynced: true,
+    );
+  }
+
+  Map<String, Object?> toSqliteMap() => {
+    'id': id,
+    'profile_id': profileId,
+    'category': category,
+    'topic': topic,
+    'summary': summary,
+    'status': status,
+    'recorded_date': recordedDate,
+    'is_sensitive': isSensitive ? 1 : 0,
+    'user_confirmed': userConfirmed ? 1 : 0,
+    'created_at': createdAt,
+    'updated_at': updatedAt,
+    'is_synced': isSynced ? 1 : 0,
+  };
+
+  factory HealthMemoryRecord.fromSqliteMap(Map<String, Object?> map) {
+    return HealthMemoryRecord(
+      id: map['id']! as String,
+      profileId: map['profile_id']! as String,
+      category: (map['category'] as String?) ?? 'note',
+      topic: (map['topic'] as String?) ?? 'health',
+      summary: (map['summary'] as String?) ?? '',
+      status: (map['status'] as String?) ?? 'active',
+      recordedDate: (map['recorded_date'] as String?) ?? '',
+      isSensitive: (map['is_sensitive'] as int? ?? 0) == 1,
+      userConfirmed: (map['user_confirmed'] as int? ?? 1) == 1,
+      createdAt: (map['created_at'] as int?) ?? 0,
+      updatedAt: (map['updated_at'] as int?) ?? 0,
+      isSynced: (map['is_synced'] as int? ?? 0) == 1,
+    );
+  }
+}
+
+/// Local SQLite index of saved AI conversation titles for instant ChatGPT-style
+/// Drawer rendering offline while full messages sync online via Cloud Firestore.
+class LocalChatThreadRecord {
+  const LocalChatThreadRecord({
+    required this.id,
+    required this.profileId,
+    required this.title,
+    this.preview = '',
+    this.messageCount = 0,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String profileId;
+  final String title;
+  final String preview;
+  final int messageCount;
+  final int createdAt;
+  final int updatedAt;
+
+  Map<String, Object?> toSqliteMap() => {
+    'id': id,
+    'profile_id': profileId,
+    'title': title,
+    'preview': preview,
+    'message_count': messageCount,
+    'created_at': createdAt,
+    'updated_at': updatedAt,
+  };
+
+  factory LocalChatThreadRecord.fromSqliteMap(Map<String, Object?> map) {
+    return LocalChatThreadRecord(
+      id: map['id']! as String,
+      profileId: map['profile_id']! as String,
+      title: (map['title'] as String?) ?? 'Health chat',
+      preview: (map['preview'] as String?) ?? '',
+      messageCount: (map['message_count'] as int?) ?? 0,
+      createdAt: (map['created_at'] as int?) ?? 0,
+      updatedAt: (map['updated_at'] as int?) ?? 0,
+    );
+  }
+}
+
 List<String> _stringList(dynamic raw) {
   if (raw is List) {
     return raw.map((e) => e.toString()).where((s) => s.isNotEmpty).toList();

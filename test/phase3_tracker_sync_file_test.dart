@@ -1,5 +1,5 @@
 import 'dart:io';
-import 'package:fl_chart/fl_chart.dart';
+import 'package:hecwa/core/widgets/chart/hecwa_vital_line_chart.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hecwa/core/ai/cloud_agent_service.dart';
@@ -590,19 +590,19 @@ void main() {
 
         await tester.pump(const Duration(milliseconds: 400));
         // 1. Multi-point Sugar chart
-        expect(find.byType(LineChart), findsOneWidget);
+        expect(find.byType(HecwaVitalLineChart), findsOneWidget);
         expect(find.text('+36 mg/dL vs previous'), findsOneWidget);
 
         // 2. Dual-line BP chart
         await tester.tap(find.text('BP'));
         await tester.pump(const Duration(milliseconds: 300));
-        expect(find.byType(LineChart), findsOneWidget);
+        expect(find.byType(HecwaVitalLineChart), findsOneWidget);
         expect(find.text('146/92'), findsNWidgets(2));
 
         // 3. Sparse 1-point HbA1c chart (must not divide-by-zero!)
         await tester.tap(find.text('HbA1c'));
         await tester.pump(const Duration(milliseconds: 300));
-        expect(find.byType(LineChart), findsOneWidget);
+        expect(find.byType(HecwaVitalLineChart), findsOneWidget);
         expect(find.text('Baseline reading recorded'), findsOneWidget);
 
         // 4. Switch to Scans tab -> filter by "Chughtai" -> verify 1 match -> open delete confirmation
