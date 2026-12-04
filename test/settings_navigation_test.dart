@@ -29,10 +29,16 @@ class _User extends Fake implements User {
 
 class _RejectedAuth extends Fake implements AuthService {
   int attempts = 0;
+  final resetEmails = <String>[];
   @override
   Future<UserCredential> signInWithEmail(String email, String password) async {
     attempts++;
     throw FirebaseAuthException(code: 'invalid-credential');
+  }
+
+  @override
+  Future<void> sendResetEmail(String email) async {
+    resetEmails.add(email);
   }
 }
 
@@ -82,6 +88,66 @@ void main() {
         find.text('Check your email and password and try again.'),
         findsNothing,
       );
+    },
+  );
+
+  testWidgets(
+    'Forgot Password flow validates email, sends reset link, supports resend, and returns to Sign in',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final auth = _RejectedAuth();
+      final container = ProviderContainer(
+        overrides: [
+          sharedPrefsProvider.overrideWithValue(prefs),
+          authServiceProvider.overrideWithValue(auth),
+          authStateProvider.overrideWith((ref) => Stream.value(null)),
+          onboardingFinishedThisLaunchProvider.overrideWith((ref) => true),
+        ],
+      );
+      addTearDown(container.dispose);
+      final router = container.read(appRouterProvider);
+      router.go('/auth/sign-in');
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(
+            theme: AppTheme.light(),
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Pre-fill email on Sign in and tap Forgot password?
+      await tester.enterText(
+        find.byType(TextFormField).first,
+        'family@hecwa.test',
+      );
+      await tester.tap(find.text('Forgot password?'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Forgot password?'), findsOneWidget);
+      expect(find.text('Send reset link'), findsOneWidget);
+      expect(find.text('family@hecwa.test'), findsOneWidget);
+
+      // Send reset link
+      await tester.tap(find.text('Send reset link'));
+      await tester.pumpAndSettle();
+      expect(auth.resetEmails, ['family@hecwa.test']);
+      expect(find.text('Check your email'), findsOneWidget);
+
+      // Resend reset link
+      await tester.tap(find.text('Resend reset link'));
+      await tester.pumpAndSettle();
+      expect(auth.resetEmails, ['family@hecwa.test', 'family@hecwa.test']);
+      expect(find.textContaining('Reset link sent again'), findsOneWidget);
+
+      // Return to Sign in
+      await tester.tap(find.text('Back to Sign in'));
+      await tester.pumpAndSettle();
+      expect(find.text('Welcome back.'), findsOneWidget);
     },
   );
 

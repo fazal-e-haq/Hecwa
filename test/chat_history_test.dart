@@ -254,13 +254,13 @@ void main() {
           findsOneWidget,
         );
 
-        // 2. Open ChatGPT-style Drawer and verify saved thread appears.
+        // 2. Open minimal titles-only Drawer and verify saved thread appears cleanly.
         await tester.tap(find.byTooltip('Chat menu'));
         await tester.pumpAndSettle();
 
-        expect(find.text('Recent Chats'), findsOneWidget);
         expect(find.text('Explain metformin timing'), findsWidgets);
-        expect(find.textContaining('2 messages'), findsOneWidget);
+        expect(find.textContaining('2 messages'), findsNothing);
+        expect(find.text('AI Engine & Language'), findsNothing);
 
         // 3. Tap "New chat" inside drawer to return to empty home.
         await tester.tap(find.text('New chat'));

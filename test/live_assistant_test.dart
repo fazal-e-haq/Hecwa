@@ -276,13 +276,14 @@ void main() {
         await tester.pump();
         expect(call.starts, 0);
         expect(find.byType(LiveCameraView), findsNothing);
-        final start = find.text('Start conversation');
+        final start = find.bySemanticsLabel('Start conversation');
+        expect(find.text('Start conversation'), findsNothing);
         await tester.ensureVisible(start);
         await tester.tap(start);
         await tester.pump();
         expect(call.starts, 1);
         if (stopWhileConnecting) {
-          await tester.tap(find.text('Cancel connection'));
+          await tester.tap(find.bySemanticsLabel('Cancel connection'));
           await tester.pump();
           call.connected.complete();
         } else {

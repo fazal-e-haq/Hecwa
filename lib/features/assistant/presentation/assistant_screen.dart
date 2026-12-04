@@ -13,7 +13,6 @@ import '../../../core/ai/ai_agent_router.dart';
 import '../../../core/ai/assistant_models.dart';
 import '../../../core/ai/chat_history_repository.dart';
 import '../../../core/ai/local_intent_router.dart';
-import '../../../core/localization/hecwa_l10n.dart';
 import '../../../core/models/hecwa_models.dart';
 import '../../../core/services/voice_service.dart';
 import '../../../core/state/app_providers.dart';
@@ -621,65 +620,6 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     });
   }
 
-  void _openModelAndLanguageSheet() {
-    AppBottomSheet.show<void>(
-      context: context,
-      builder: (sheetCtx) => Consumer(
-        builder: (context, sheetRef, _) {
-          final isDark = context.isDark;
-          final primary = context.colors.primary;
-          final surface = isDark ? const Color(0xFF141918) : Colors.white;
-          final aiLang = sheetRef.watch(assistantLanguageProvider);
-
-          return AppBottomSheet(
-            backgroundColor: surface,
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 26),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  AppText(
-                    'Assistant Reply & Voice Language',
-                    variant: AppTextVariant.titleSmall,
-                    fontWeight: FontWeight.w700,
-                    color: context.colors.onSurfaceVariant,
-                  ),
-                  const SizedBox(height: 4),
-                  AppText(
-                    'Applies only to Hecwa AI replies and voice. App UI stays English.',
-                    variant: AppTextVariant.bodySmall,
-                    color: context.colors.onSurfaceVariant,
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final lang in HecwaLanguage.values)
-                        AppChip(
-                          selected: aiLang == lang,
-                          label: lang.nativeName,
-                          selectedColor: primary,
-                          onTap: () {
-                            sheetRef
-                                .read(
-                                  assistantLanguageOverrideProvider.notifier,
-                                )
-                                .state = lang;
-                          },
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
   void _openAttachSheet() {
     final isDark = context.isDark;
     final surface = isDark ? const Color(0xFF141918) : Colors.white;
@@ -753,80 +693,45 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   Widget _buildChatDrawer(
     BuildContext context, {
     required FamilyProfile? profile,
-    required bool isOnline,
     required bool isDark,
     required Color primary,
-    required String engineShort,
-    required HecwaLanguage aiLang,
   }) {
     final repo = _readHistoryRepoOrNull();
-    final drawerWidth = (MediaQuery.sizeOf(context).width * 0.82).clamp(
-      272.0,
-      340.0,
+    final drawerWidth = (MediaQuery.sizeOf(context).width * 0.78).clamp(
+      260.0,
+      320.0,
     );
     final drawerBg = isDark
         ? const Color(0xFF0E1412)
         : const Color(0xFFFDFEFE);
-    final cloudSync = repo?.isCloudSyncActive ?? false;
-    final syncLabel = cloudSync
-        ? (isOnline ? 'Cloud Sync · Local Titles' : 'Offline · Auto-Syncs')
-        : 'Saved locally on device';
-    final syncColor = cloudSync
-        ? (isOnline ? const Color(0xFF10B981) : const Color(0xFFF59E0B))
-        : context.colors.onSurfaceVariant;
 
     return Drawer(
       width: drawerWidth,
       backgroundColor: drawerBg,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.horizontal(right: Radius.circular(24)),
+        borderRadius: BorderRadius.horizontal(left: Radius.circular(24)),
       ),
       child: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Drawer Header
+            // Minimal New chat + Close bar
             Padding(
-              padding: const EdgeInsets.fromLTRB(18, 16, 12, 12),
+              padding: const EdgeInsets.fromLTRB(16, 14, 10, 12),
               child: Row(
                 children: [
-                  const HecwaSparkleMark(size: 24),
-                  const SizedBox(width: 10),
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const AppText(
-                          'Hecwa AI',
-                          variant: AppTextVariant.titleMedium,
-                          fontWeight: FontWeight.w700,
-                        ),
-                        const SizedBox(height: 2),
-                        Row(
-                          children: [
-                            Container(
-                              width: 7,
-                              height: 7,
-                              decoration: BoxDecoration(
-                                color: syncColor,
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: AppText(
-                                syncLabel,
-                                variant: AppTextVariant.labelSmall,
-                                color: context.colors.onSurfaceVariant,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
+                    child: AppButton.primary(
+                      label: 'New chat',
+                      icon: LucideIcons.squarePen,
+                      compact: true,
+                      onPressed: () {
+                        Navigator.of(context).pop();
+                        _startNewChat();
+                      },
                     ),
                   ),
+                  const SizedBox(width: 6),
                   AppIconButton(
                     icon: LucideIcons.x,
                     tooltip: 'Close menu',
@@ -839,38 +744,14 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
               ),
             ),
 
-            // ChatGPT-style primary New chat button
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
-              child: AppButton.primary(
-                label: 'New chat',
-                icon: LucideIcons.squarePen,
-                expand: true,
-                onPressed: () {
-                  Navigator.of(context).pop();
-                  _startNewChat();
-                },
-              ),
-            ),
-
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 2, 18, 8),
-              child: AppText(
-                'Recent Chats',
-                variant: AppTextVariant.labelMedium,
-                color: context.colors.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-
-            // Saved Chat Titles List (Local SQLite titles + Online Cloud Sync)
+            // Saved Chat Titles Only
             Expanded(
               child: (profile == null || repo == null || _savedThreads.isEmpty)
                   ? _buildEmptyDrawerState(context)
                   : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
                       itemCount: _savedThreads.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 6),
+                      separatorBuilder: (_, _) => const SizedBox(height: 2),
                       itemBuilder: (context, idx) {
                         final thread = _savedThreads[idx];
                         final isSelected = _activeThread?.id == thread.id;
@@ -893,30 +774,6 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                       },
                     ),
             ),
-
-            const AppDivider(),
-
-            // Clean Footer: Engine & Language selector
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-              child: AppListTile(
-                leadingIcon: LucideIcons.slidersHorizontal,
-                iconColor: primary,
-                title: 'AI Engine & Language',
-                subtitle: '$engineShort · ${aiLang.nativeName}',
-                dense: true,
-                cardStyle: true,
-                trailing: Icon(
-                  LucideIcons.chevronRight,
-                  size: 16,
-                  color: context.colors.onSurfaceVariant,
-                ),
-                onTap: () {
-                  Navigator.of(context).pop();
-                  _openModelAndLanguageSheet();
-                },
-              ),
-            ),
           ],
         ),
       ),
@@ -924,31 +781,14 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   }
 
   Widget _buildEmptyDrawerState(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
-      child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              LucideIcons.messageSquareText,
-              size: 30,
-              color: context.colors.onSurfaceVariant.withValues(alpha: 0.45),
-            ),
-            const SizedBox(height: 10),
-            const AppText(
-              'No saved chats yet',
-              variant: AppTextVariant.titleSmall,
-              fontWeight: FontWeight.w600,
-            ),
-            const SizedBox(height: 4),
-            AppText(
-              'Chat titles save locally and conversations sync online automatically.',
-              variant: AppTextVariant.bodySmall,
-              color: context.colors.onSurfaceVariant,
-              textAlign: TextAlign.center,
-            ),
-          ],
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: AppText(
+          'No saved chats yet',
+          variant: AppTextVariant.bodyMedium,
+          color: context.colors.onSurfaceVariant,
+          textAlign: TextAlign.center,
         ),
       ),
     );
@@ -988,9 +828,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     final voice = ref.watch(voiceServiceProvider);
     final isDark = context.isDark;
     final primary = context.colors.primary;
-    final firstName = (profile?.name ?? 'there').split(' ').first;
 
-    const engineShort = 'AI';
     final bgColor = isDark
         ? const Color(0xFF070A09)
         : const Color(0xFFF8FAF9);
@@ -998,7 +836,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     return Scaffold(
       key: _scaffoldKey,
       backgroundColor: bgColor,
-      onDrawerChanged: (isOpened) {
+      onEndDrawerChanged: (isOpened) {
         if (isOpened &&
             profile != null &&
             widget.initialMessagesOverride == null) {
@@ -1008,70 +846,42 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
           }
         }
       },
-      drawer: _buildChatDrawer(
+      endDrawer: _buildChatDrawer(
         context,
         profile: profile,
-        isOnline: isOnline,
         isDark: isDark,
         primary: primary,
-        engineShort: engineShort,
-        aiLang: aiLang,
       ),
       appBar: HecwaAppBar(
         title: 'Hecwa AI',
-        subtitleWidget: GestureDetector(
-          onTap: _openModelAndLanguageSheet,
-          behavior: HitTestBehavior.opaque,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: AppText(
-                  '$engineShort · ${aiLang.nativeName}',
-                  variant: AppTextVariant.bodySmall,
-                  color: context.colors.onSurfaceVariant,
-                  fontWeight: FontWeight.w500,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: 3),
-              Icon(
-                LucideIcons.chevronDown,
-                size: 13,
-                color: context.colors.onSurfaceVariant,
-              ),
-            ],
-          ),
-        ),
         showBackButton: false,
         leading: AppIconButton(
-          icon: LucideIcons.menu,
-          tooltip: 'Chat menu',
+          icon: LucideIcons.arrowLeft,
+          tooltip: 'Back',
           compact: true,
-          iconSize: 21,
+          iconSize: 20,
           color: context.colors.onSurface,
-          showBadgeDot: _savedThreads.isNotEmpty,
-          badgeColor: primary,
-          onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+          onPressed: () {
+            ref.read(voiceServiceProvider.notifier).stop();
+            if (context.canPop()) {
+              context.pop();
+            } else {
+              context.go('/home');
+            }
+          },
         ),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 4),
             child: AppIconButton(
-              icon: LucideIcons.arrowLeft,
-              tooltip: 'Back',
+              icon: LucideIcons.menu,
+              tooltip: 'Chat menu',
               compact: true,
-              iconSize: 20,
+              iconSize: 21,
               color: context.colors.onSurface,
-              onPressed: () {
-                ref.read(voiceServiceProvider.notifier).stop();
-                if (context.canPop()) {
-                  context.pop();
-                } else {
-                  context.go('/home');
-                }
-              },
+              showBadgeDot: _savedThreads.isNotEmpty,
+              badgeColor: primary,
+              onPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
             ),
           ),
         ],
@@ -1082,19 +892,14 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
           top: false,
           child: Column(
             children: [
-              // 1. Main Canvas: Ultra-Clean Empty Home OR Card-Free Chat Thread
+              // 1. Main Canvas: Centered Prompt Text OR Card-Free Chat Thread
               Expanded(
                 child: Align(
                   alignment: Alignment.topCenter,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 760),
                     child: _messages.isEmpty
-                        ? _buildGeminiEmptyHome(
-                            context,
-                            firstName: firstName,
-                            aiLang: aiLang,
-                            isOnline: isOnline,
-                          )
+                        ? _buildEmptyChatHome(context)
                         : _buildChatList(
                             context,
                             voice: voice,
@@ -1120,126 +925,17 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     );
   }
 
-  Widget _buildGeminiEmptyHome(
-    BuildContext context, {
-    required String firstName,
-    required HecwaLanguage aiLang,
-    required bool isOnline,
-  }) {
-    final muted = context.colors.onSurfaceVariant;
-    final statusLabel = isOnline
-        ? '$firstName · ${aiLang.englishName}'
-        : '$firstName · Connect to internet for AI';
-
-    final starters = [
-      (
-        icon: LucideIcons.pill,
-        label: 'Check today\'s medicine doses',
-        prompt: 'When is my next medicine dose today?',
-      ),
-      (
-        icon: LucideIcons.apple,
-        label: 'Safe fruits & foods for my profile',
-        prompt: 'Which fruits and foods are safe for my health profile today?',
-      ),
-      (
-        icon: LucideIcons.activity,
-        label: 'Log blood sugar or BP reading',
-        prompt: 'My fasting blood sugar is 145 today — how does that compare?',
-      ),
-    ];
-
-    return LayoutBuilder(
-      builder: (context, constraints) => SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: constraints.maxHeight),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              // Generous calm space + centered Pixel Sphere Orb & editorial headline
-              Padding(
-                padding: EdgeInsets.only(
-                  top: (constraints.maxHeight * 0.08).clamp(16.0, 56.0),
-                  bottom: 20,
-                ),
-                child: Column(
-                  children: [
-                    HecwaPixelOrb(
-                      size: 136,
-                      mode: _sending
-                          ? HecwaOrbMode.thinking
-                          : _isDictating
-                          ? HecwaOrbMode.listening
-                          : HecwaOrbMode.idle,
-                      levelListenable: _isDictating ? _dictationLevels : null,
-                      readLevel: _isDictating
-                          ? () => _dictationLevels.samples.isEmpty
-                                ? 0.0
-                                : _dictationLevels.samples.last
-                          : null,
-                      onTap: _openLiveTalk,
-                    ),
-                    const SizedBox(height: 12),
-                    const AppText(
-                      'What should we focus\non?',
-                      variant: AppTextVariant.headlineMedium,
-                      fontWeight: FontWeight.w400,
-                      height: 1.22,
-                      letterSpacing: -0.5,
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 10),
-                    AppText(
-                      statusLabel,
-                      variant: AppTextVariant.bodySmall,
-                      color: muted,
-                      fontWeight: FontWeight.w500,
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
-                ),
-              ),
-
-              // 3 Clean Borderless Starter List Rows (matching Gemini reference)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 18),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final item in starters)
-                      InkWell(
-                        onTap: () => _send(item.prompt),
-                        borderRadius: BorderRadius.circular(14),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 13,
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                item.icon,
-                                size: 20,
-                                color: muted,
-                              ),
-                              const SizedBox(width: 16),
-                              Expanded(
-                                child: AppText(
-                                  item.label,
-                                  variant: AppTextVariant.bodyLarge,
-                                  fontWeight: FontWeight.w400,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+  Widget _buildEmptyChatHome(BuildContext context) {
+    return const Center(
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: 28),
+        child: AppText(
+          'What should we focus\non?',
+          variant: AppTextVariant.headlineMedium,
+          fontWeight: FontWeight.w400,
+          height: 1.24,
+          letterSpacing: -0.5,
+          textAlign: TextAlign.center,
         ),
       ),
     );
@@ -2159,109 +1855,42 @@ class _ChatThreadHistoryTile extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onDelete;
 
-  static String _relativeTime(int epochMs) {
-    final now = DateTime.now();
-    final dt = DateTime.fromMillisecondsSinceEpoch(epochMs);
-    final diff = now.difference(dt);
-    if (diff.inMinutes < 1) return 'Just now';
-    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-    if (diff.inHours < 24 && dt.day == now.day) return '${diff.inHours}h ago';
-    if (diff.inDays < 2) return 'Yesterday';
-    const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    return '${months[dt.month - 1]} ${dt.day}';
-  }
-
   @override
   Widget build(BuildContext context) {
-    final tileBg = selected
-        ? primary.withValues(alpha: isDark ? 0.16 : 0.09)
-        : (isDark ? const Color(0xFF1B2120) : const Color(0xFFF4F7F6));
-    final border = selected
-        ? primary.withValues(alpha: 0.45)
-        : (isDark
-              ? Colors.white.withValues(alpha: 0.06)
-              : Colors.black.withValues(alpha: 0.06));
-    final msgCount = thread.messageCount;
-    final meta =
-        '${_relativeTime(thread.updatedAt)} · $msgCount ${msgCount == 1 ? 'message' : 'messages'}';
+    final selectedBg = selected
+        ? primary.withValues(alpha: isDark ? 0.16 : 0.10)
+        : Colors.transparent;
 
-    return AppCard(
-      onTap: onTap,
-      color: tileBg,
-      borderColor: border,
-      radius: 18,
-      elevated: false,
-      padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
-      child: Row(
-        children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: primary.withValues(alpha: selected ? 0.22 : 0.12),
-            ),
-            child: Icon(
-              LucideIcons.messageSquare,
-              size: 16,
-              color: primary,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                AppText(
+    return Material(
+      color: selectedBg,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: AppText(
                   thread.title,
                   variant: AppTextVariant.bodyMedium,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                if (thread.preview.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  AppText(
-                    thread.preview,
-                    variant: AppTextVariant.bodySmall,
-                    color: context.colors.onSurfaceVariant,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-                const SizedBox(height: 4),
-                AppText(
-                  meta,
-                  variant: AppTextVariant.labelSmall,
-                  color: context.colors.onSurfaceVariant.withValues(alpha: 0.8),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
+              ),
+              AppIconButton(
+                icon: LucideIcons.trash2,
+                tooltip: 'Delete chat',
+                compact: true,
+                iconSize: 15,
+                color: context.colors.onSurfaceVariant,
+                onPressed: onDelete,
+              ),
+            ],
           ),
-          AppIconButton(
-            icon: LucideIcons.trash2,
-            tooltip: 'Delete chat',
-            compact: true,
-            iconSize: 16,
-            color: context.colors.onSurfaceVariant,
-            onPressed: onDelete,
-          ),
-        ],
+        ),
       ),
     );
   }

@@ -14,7 +14,7 @@ import '../../../core/theme/hecwa_colors.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/hecwa_ai_orb.dart';
 import 'live_camera_view.dart';
-import 'voice_waveform.dart';
+import 'voice_waveform.dart' show VoiceLevels;
 
 /// Full-screen Hecwa Online Live Voice & Camera screen.
 /// Adapts cleanly to Light and Dark modes using Hecwa's emerald-teal palette.
@@ -380,7 +380,6 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
 
   @override
   Widget build(BuildContext context) {
-    final aiLang = ref.watch(assistantLanguageProvider);
     final isDark = context.isDark;
     final primary = context.colors.primary;
     final colors = context.hecwaColors;
@@ -537,18 +536,18 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
                   ),
                 ),
 
-                // Center Stage (Animated Gradient Pixel Sphere Orb + Status when camera is off)
+                // Center Stage: Pure Animated Gradient Pixel-Sphere Orb Only
                 Expanded(
                   child: showCameraFullBleed
                       ? const SizedBox.expand()
                       : Center(
-                          child: SingleChildScrollView(
+                          child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 28),
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 HecwaPixelOrb(
-                                  size: 168,
+                                  size: 210,
                                   mode: orbMode,
                                   levelListenable: _levels,
                                   readLevel: () => _levels.samples.isEmpty
@@ -558,33 +557,6 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
                                       ? () => _stop()
                                       : _start,
                                 ),
-                                const SizedBox(height: 14),
-                                AppText(
-                                  _active
-                                      ? _status
-                                      : (_connecting
-                                            ? 'Connecting…'
-                                            : 'What should we focus\non?'),
-                                  variant: AppTextVariant.headlineMedium,
-                                  textAlign: TextAlign.center,
-                                  fontWeight: FontWeight.w400,
-                                  height: 1.22,
-                                  letterSpacing: -0.5,
-                                ),
-                                const SizedBox(height: 10),
-                                AppText(
-                                  'Live Voice · ${aiLang.nativeName}',
-                                  variant: AppTextVariant.bodySmall,
-                                  color: context.colors.onSurfaceVariant,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                                if (_active) ...[
-                                  const SizedBox(height: 22),
-                                  VoiceWaveform(
-                                    levels: _levels,
-                                    unmetered: kIsWeb,
-                                  ),
-                                ],
                                 if (_error != null) ...[
                                   const SizedBox(height: 18),
                                   Container(
@@ -664,23 +636,7 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
                     ),
                   ),
 
-                // Crisp Action Label right above the Orb
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: GestureDetector(
-                    onTap: (_active || _connecting) ? () => _stop() : _start,
-                    child: AppText(
-                      primaryActionLabel,
-                      variant: AppTextVariant.labelMedium,
-                      color: showCameraFullBleed
-                          ? Colors.white.withValues(alpha: 0.85)
-                          : context.colors.onSurfaceVariant,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-
-                // 3. Signature Gemini Live 5-Control Bottom Dock (Screenshots 2 & 3)
+                // 3. Signature Gemini Live 5-Control Bottom Dock (no text below the center orb)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
                   child: ConstrainedBox(

@@ -476,10 +476,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
     final effectiveCtrlOpacity =
         (controlsProgress * ctrlDissolve).clamp(0.0, 1.0);
 
-    final floatY = (reducedMotion || _isRevealing || _isDissolving)
-        ? 0.0
-        : math.sin(_ambientCtrl.value * math.pi * 2) * 5.0;
-
     final illustDy = isOutgoing
         ? -(1.0 - illustProgress) * 16.0
         : (1.0 - illustProgress) * 26.0 - dissolveProgress * 12.0;
@@ -502,7 +498,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
             constraints: const BoxConstraints(maxWidth: 920),
             child: Column(
               children: [
-                // Top Bar: Crisp translucent Skip pill only
+                // Top Bar: Borderless transparent Skip button
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 10, 16, 4),
                   child: Align(
@@ -516,7 +512,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
                           label: l10n.t('skip') as String,
                           compact: true,
                           foregroundColor: Colors.white,
-                          backgroundColor: Colors.white.withValues(alpha: 0.16),
+                          backgroundColor: Colors.transparent,
                         ),
                       ),
                     ),
@@ -537,7 +533,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
                       final illustrationStage = Opacity(
                         opacity: effectiveIllustOpacity,
                         child: Transform.translate(
-                          offset: Offset(0, floatY + illustDy),
+                          offset: Offset(0, illustDy),
                           child: Transform.scale(
                             scale: illustScale,
                             child: Center(

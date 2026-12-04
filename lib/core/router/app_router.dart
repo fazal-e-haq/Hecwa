@@ -12,6 +12,7 @@ import '../../features/assistant/presentation/assistant_screen.dart';
 import '../../features/assistant/presentation/live_talk_screen.dart';
 import '../../features/assistant/presentation/teach_back_screen.dart';
 import '../../features/auth/presentation/auth_screen.dart';
+import '../../features/auth/presentation/forgot_password_screen.dart';
 import '../../features/home/presentation/home_dashboard_screen.dart';
 import '../../features/home/presentation/notifications_screen.dart';
 import '../../features/onboarding/presentation/onboarding_screen.dart';
@@ -90,6 +91,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               pageBuilder: (context, state) =>
                   _fadePage(state, AuthScreen(page: page, key: ValueKey(page))),
             ),
+          GoRoute(
+            path: 'forgot-password',
+            pageBuilder: (context, state) => _fadePage(
+              state,
+              ForgotPasswordScreen(
+                initialEmail: state.uri.queryParameters['email'],
+              ),
+            ),
+          ),
         ],
       ),
       GoRoute(

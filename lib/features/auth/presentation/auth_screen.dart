@@ -23,7 +23,7 @@ enum AuthPage {
   final String path;
 }
 
-enum _Action { email, demo, reset }
+enum _Action { email, demo }
 
 class AuthScreen extends ConsumerStatefulWidget {
   const AuthScreen({super.key, this.page = AuthPage.welcome});
@@ -102,13 +102,6 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         return;
       }
     }
-    if (action == _Action.reset && !_validEmail(_email.text)) {
-      setState(() {
-        _emailError = 'auth_email_invalid';
-        _notice = null;
-      });
-      return;
-    }
     FocusScope.of(context).unfocus();
     final settings = ref.read(appSettingsProvider.notifier);
     final oldMode = ref.read(appSettingsProvider).isDemoMode;
@@ -124,11 +117,6 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     });
     try {
       final auth = ref.read(authServiceProvider);
-      if (action == _Action.reset) {
-        await auth.sendResetEmail(email);
-        if (mounted) setState(() => _notice = 'auth_reset_sent');
-        return;
-      }
       // The auth stream can navigate immediately upon success. Set the mode
       // before that event so the profile provider loads the right household.
       await settings.setDemoMode(action == _Action.demo);
@@ -153,30 +141,21 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
           TextInput.finishAutofillContext();
         case _Action.demo:
           await auth.signInAnonymously();
-        case _Action.reset:
-          break;
       }
     } catch (error) {
-      if (action != _Action.reset) await settings.setDemoMode(oldMode);
+      await settings.setDemoMode(oldMode);
       if (!mounted) return;
-      if (action == _Action.reset &&
-          error is FirebaseAuthException &&
-          error.code == 'user-not-found') {
-        setState(() => _notice = 'auth_reset_sent');
-      } else {
-        final key = _errorKey(error, action);
-        setState(() {
-          if (action == _Action.reset ||
-              (action == _Action.email &&
-                  (key == 'auth_email_used' || key == 'auth_email_invalid'))) {
-            _emailError = key;
-          } else if (action == _Action.email) {
-            _passwordError = key;
-          } else {
-            _error = key;
-          }
-        });
-      }
+      final key = _errorKey(error, action);
+      setState(() {
+        if (action == _Action.email &&
+            (key == 'auth_email_used' || key == 'auth_email_invalid')) {
+          _emailError = key;
+        } else if (action == _Action.email) {
+          _passwordError = key;
+        } else {
+          _error = key;
+        }
+      });
     } finally {
       if (mounted) setState(() => _working = null);
     }
@@ -200,7 +179,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         case 'user-not-found':
           return 'auth_invalid_credentials';
         case 'operation-not-allowed':
-          if (action == _Action.email || action == _Action.reset) {
+          if (action == _Action.email) {
             return 'auth_email_disabled';
           }
       }
@@ -209,6 +188,18 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       _Action.demo => 'auth_demo_error',
       _ => 'auth_form_error',
     };
+  }
+
+  void _openForgotPassword() {
+    if (_working != null) return;
+    final typed = _email.text.trim();
+    final route = typed.isNotEmpty
+        ? Uri(
+            path: '/auth/forgot-password',
+            queryParameters: {'email': typed},
+          ).toString()
+        : '/auth/forgot-password';
+    context.push(route);
   }
 
   void _open(AuthPage next) {
@@ -450,10 +441,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                     Align(
                       alignment: AlignmentDirectional.centerEnd,
                       child: AppButton.text(
-                        onPressed: enabled
-                            ? () => _submit(_Action.reset)
-                            : null,
-                        isLoading: _working == _Action.reset,
+                        onPressed: enabled ? _openForgotPassword : null,
                         label: l10n.t('auth_forgot'),
                       ),
                     ),

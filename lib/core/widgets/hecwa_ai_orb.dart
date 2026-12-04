@@ -1222,9 +1222,9 @@ class _HecwaLivePillOrbState extends State<HecwaLivePillOrb>
   }
 }
 
-/// 3D Fibonacci-lattice pixel sphere with a continuously animated multi-stop
-/// gradient. When Hecwa speaks or listens, individual rounded-square pixels
-/// dynamically pop bigger and smaller with staggered sonic pulses.
+/// 2D flat pixel-grid circular orb (137 crisp pixels) with an animated flowing
+/// multi-stop gradient. Stays completely still (no floating, no rotation) at
+/// rest, and animates pixels cleanly up and down when Hecwa talks.
 class HecwaPixelOrb extends StatefulWidget {
   const HecwaPixelOrb({
     super.key,
@@ -1249,7 +1249,7 @@ class _HecwaPixelOrbState extends State<HecwaPixelOrb>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(seconds: 10),
+    duration: const Duration(seconds: 7),
   );
   bool _running = false;
 
@@ -1264,10 +1264,10 @@ class _HecwaPixelOrbState extends State<HecwaPixelOrb>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.mode != widget.mode) {
       _controller.duration = switch (widget.mode) {
-        HecwaOrbMode.speaking => const Duration(milliseconds: 5200),
-        HecwaOrbMode.thinking => const Duration(milliseconds: 4200),
-        HecwaOrbMode.listening => const Duration(milliseconds: 7000),
-        HecwaOrbMode.idle => const Duration(seconds: 10),
+        HecwaOrbMode.speaking => const Duration(milliseconds: 3600),
+        HecwaOrbMode.thinking => const Duration(milliseconds: 3200),
+        HecwaOrbMode.listening => const Duration(milliseconds: 4800),
+        HecwaOrbMode.idle => const Duration(seconds: 7),
       };
       _syncTicker(restart: true);
     }
@@ -1293,7 +1293,6 @@ class _HecwaPixelOrbState extends State<HecwaPixelOrb>
   @override
   Widget build(BuildContext context) {
     final isDark = context.isDark;
-    final primary = context.colors.primary;
     final listenable = widget.levelListenable != null
         ? Listenable.merge([_controller, widget.levelListenable!])
         : _controller;
@@ -1312,7 +1311,6 @@ class _HecwaPixelOrbState extends State<HecwaPixelOrb>
                 mode: widget.mode,
                 level: level,
                 isDark: isDark,
-                primary: primary,
               ),
             );
           },
@@ -1329,39 +1327,49 @@ class _HecwaPixelOrbState extends State<HecwaPixelOrb>
   }
 }
 
-class _PixelSphereNode {
-  const _PixelSphereNode(this.x, this.y, this.z, this.phase, this.sizeBias);
+class _Pixel2dNode {
+  const _Pixel2dNode({
+    required this.ix,
+    required this.iy,
+    required this.nx,
+    required this.ny,
+    required this.dist,
+    required this.colPhase,
+  });
 
-  final double x;
-  final double y;
-  final double z;
-  final double phase;
-  final double sizeBias;
+  final int ix;
+  final int iy;
+  final double nx;
+  final double ny;
+  final double dist;
+  final double colPhase;
 }
 
-class _ProjectedPixel {
-  double sx = 0;
-  double sy = 0;
-  double rz = 0;
-  double side = 0;
-  double pop = 0;
-  Color color = Colors.transparent;
-}
-
-/// Precomputed 168-pixel golden-angle Fibonacci lattice on the unit sphere.
-final List<_PixelSphereNode> _hecwaPixelSphereNodes = List.unmodifiable(() {
-  const count = 168;
-  const goldenAngle = 2.399963229728653; // pi * (3 - sqrt(5))
-  final nodes = <_PixelSphereNode>[];
-  for (var i = 0; i < count; i++) {
-    final y = 1.0 - (i / (count - 1)) * 2.0;
-    final ringR = math.sqrt((1.0 - y * y).clamp(0.0, 1.0));
-    final theta = goldenAngle * i;
-    final x = math.cos(theta) * ringR;
-    final z = math.sin(theta) * ringR;
-    final phase = (i * 0.6180339887498949) % 1.0;
-    final sizeBias = 0.88 + 0.24 * (((i * 0.38196601125) % 1.0));
-    nodes.add(_PixelSphereNode(x, y, z, phase, sizeBias));
+/// Precomputed 2D circular pixel grid: ix, iy in -6..6 with ix^2 + iy^2 <= 41.5
+/// produces exactly 137 small crisp 2D pixels (cleanly inside 100..150).
+final List<_Pixel2dNode> _hecwa2dPixelNodes = List.unmodifiable(() {
+  const maxIdx = 6;
+  const radiusSq = 41.5;
+  final nodes = <_Pixel2dNode>[];
+  for (var iy = -maxIdx; iy <= maxIdx; iy++) {
+    for (var ix = -maxIdx; ix <= maxIdx; ix++) {
+      if (ix * ix + iy * iy <= radiusSq) {
+        final nx = ix / maxIdx;
+        final ny = iy / maxIdx;
+        final dist = math.sqrt(nx * nx + ny * ny).clamp(0.0, 1.0);
+        final colPhase = (ix + maxIdx) * 0.52;
+        nodes.add(
+          _Pixel2dNode(
+            ix: ix,
+            iy: iy,
+            nx: nx,
+            ny: ny,
+            dist: dist,
+            colPhase: colPhase,
+          ),
+        );
+      }
+    }
   }
   return nodes;
 }());
@@ -1372,28 +1380,26 @@ class _HecwaPixelOrbPainter extends CustomPainter {
     required this.mode,
     required this.level,
     required this.isDark,
-    required this.primary,
   });
 
   final double progress;
   final HecwaOrbMode mode;
   final double level;
   final bool isDark;
-  final Color primary;
 
   static const _lightStops = <Color>[
     Color(0xFF047857), // deep emerald
     Color(0xFF0D9488), // teal
-    Color(0xFF0EA5E9), // luminous sky cyan
-    Color(0xFF6366F1), // electric indigo accent
-    Color(0xFF10B981), // vivid Hecwa green
+    Color(0xFF0EA5E9), // sky cyan
+    Color(0xFF6366F1), // indigo accent
+    Color(0xFF10B981), // vivid Hecwa emerald
   ];
 
   static const _darkStops = <Color>[
     Color(0xFF10B981), // bright emerald
-    Color(0xFF34D399), // mint glow
-    Color(0xFF38BDF8), // neon sky cyan
-    Color(0xFF818CF8), // soft indigo glow
+    Color(0xFF34D399), // mint
+    Color(0xFF38BDF8), // bright cyan
+    Color(0xFF818CF8), // soft indigo
     Color(0xFF2DD4BF), // aqua teal
   ];
 
@@ -1412,184 +1418,77 @@ class _HecwaPixelOrbPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
     final minSide = math.min(size.width, size.height);
-    final sphereRadius = minSide * 0.335;
+    // Keep clean margin inside the square so vertical up/down talk motion never clips.
+    final circleRadius = minSide * 0.38;
+    final pixelStep = circleRadius / 6.0;
+    final basePixelSide = (pixelStep * 0.68).clamp(3.0, 10.0);
     final tau = progress * math.pi * 2.0;
     final stops = isDark ? _darkStops : _lightStops;
 
-    // Effective voice/speech drive for the pixel pop animation.
-    final speakingSynthetic =
-        0.44 +
+    // Smooth speech drive when AI is talking.
+    final speakingEnvelope =
+        0.52 +
         0.34 *
-            (0.5 + 0.5 * math.sin(tau * 6.0)) *
-            (0.62 + 0.38 * math.cos(tau * 3.5 + 0.7));
+            (0.5 + 0.5 * math.sin(tau * 5.0)) *
+            (0.65 + 0.35 * math.cos(tau * 3.0 + 0.6));
     final voiceDrive = switch (mode) {
-      HecwaOrbMode.speaking => math.max(level, speakingSynthetic).clamp(0.0, 1.0),
-      HecwaOrbMode.listening => math.max(level, 0.20 + 0.10 * math.sin(tau * 2.0)).clamp(0.0, 1.0),
-      HecwaOrbMode.thinking => (0.48 + 0.24 * math.sin(tau * 3.0)).clamp(0.0, 1.0),
-      HecwaOrbMode.idle => (0.14 + 0.06 * math.sin(tau)).clamp(0.0, 1.0),
+      HecwaOrbMode.speaking => math.max(level, speakingEnvelope).clamp(0.0, 1.0),
+      HecwaOrbMode.listening => level.clamp(0.0, 1.0),
+      HecwaOrbMode.thinking => 0.55,
+      HecwaOrbMode.idle => 0.0,
     };
 
-    // 1. Soft animated radial aura behind the pixel sphere
-    final auraRadius = sphereRadius * (1.36 + voiceDrive * 0.22);
-    final auraColor1 = _sampleCyclicGradient(stops, progress * 1.0);
-    final auraColor2 = _sampleCyclicGradient(stops, progress * 1.0 + 0.32);
-    final auraPaint = Paint()
-      ..shader = RadialGradient(
-        colors: [
-          auraColor1.withValues(alpha: isDark ? (0.30 + voiceDrive * 0.16) : (0.20 + voiceDrive * 0.14)),
-          auraColor2.withValues(alpha: isDark ? (0.12 + voiceDrive * 0.08) : (0.08 + voiceDrive * 0.06)),
-          Colors.transparent,
-        ],
-        stops: const [0.0, 0.58, 1.0],
-      ).createShader(Rect.fromCircle(center: center, radius: auraRadius));
-    canvas.drawCircle(center, auraRadius, auraPaint);
-
-    // 2. Soft translucent inner core depth cushion so pixels read as a 3D ball
-    final corePaint = Paint()
-      ..shader = RadialGradient(
-        center: const Alignment(-0.28, -0.32),
-        colors: [
-          auraColor2.withValues(alpha: isDark ? 0.16 : 0.10),
-          primary.withValues(alpha: isDark ? 0.06 : 0.04),
-          Colors.transparent,
-        ],
-        stops: const [0.0, 0.65, 1.0],
-      ).createShader(Rect.fromCircle(center: center, radius: sphereRadius * 1.02));
-    canvas.drawCircle(center, sphereRadius * 1.02, corePaint);
-
-    // 3. Project all 3D sphere pixels with animated gradient + voice pop
-    final rotY = tau * (mode == HecwaOrbMode.thinking ? 1.5 : 1.0);
-    final rotX = 0.24 * math.sin(tau);
-    final cosY = math.cos(rotY);
-    final sinY = math.sin(rotY);
-    final cosX = math.cos(rotX);
-    final sinX = math.sin(rotX);
-
-    final gradAngle = tau * 0.75;
-    final gradCos = math.cos(gradAngle);
-    final gradSin = math.sin(gradAngle);
-    final gradScroll = progress * 1.4;
-
-    final basePixelSide = (sphereRadius * 0.095).clamp(2.4, 7.2);
-    final projected = List<_ProjectedPixel>.generate(
-      _hecwaPixelSphereNodes.length,
-      (_) => _ProjectedPixel(),
-      growable: false,
-    );
-
-    for (var i = 0; i < _hecwaPixelSphereNodes.length; i++) {
-      final node = _hecwaPixelSphereNodes[i];
-
-      // Rotate around Y then X
-      final x1 = node.x * cosY + node.z * sinY;
-      final z1 = -node.x * sinY + node.z * cosY;
-      final y2 = node.y * cosX - z1 * sinX;
-      final z2 = node.y * sinX + z1 * cosX;
-
-      // Per-pixel staggered pop wave
-      final popFreq = switch (mode) {
-        HecwaOrbMode.speaking => 5.0,
-        HecwaOrbMode.thinking => 4.0,
-        HecwaOrbMode.listening => 3.0,
-        HecwaOrbMode.idle => 1.5,
-      };
-      final rawWave = math.sin(
-        tau * popFreq + node.phase * math.pi * 6.0 + y2 * 2.6 + x1 * 1.4,
-      );
-      final popPeak = rawWave > 0 ? math.pow(rawWave, 1.85).toDouble() : 0.0;
-      final shrinkDip = rawWave < 0 ? (-rawWave) : 0.0;
-
-      // Dramatic big/small pop when AI talks, gentler pulse when listening/idle
-      final double sizeScale;
-      final double radialPush;
-      switch (mode) {
-        case HecwaOrbMode.speaking:
-          sizeScale =
-              (0.68 - 0.22 * shrinkDip * voiceDrive +
-                      voiceDrive * (0.24 + 1.15 * popPeak))
-                  .clamp(0.45, 2.05);
-          radialPush = 1.0 + voiceDrive * (0.05 + 0.16 * popPeak - 0.04 * shrinkDip);
-          break;
-        case HecwaOrbMode.listening:
-          sizeScale =
-              (0.84 - 0.12 * shrinkDip * voiceDrive +
-                      voiceDrive * (0.18 + 0.62 * popPeak))
-                  .clamp(0.62, 1.62);
-          radialPush = 1.0 + voiceDrive * (0.04 + 0.10 * popPeak);
-          break;
-        case HecwaOrbMode.thinking:
-          final band = math.max(0.0, 1.0 - (y2 + math.sin(tau * 2.0) * 0.65).abs() * 1.9);
-          sizeScale = (0.76 + 0.44 * popPeak + 0.34 * band).clamp(0.60, 1.58);
-          radialPush = 1.0 + 0.09 * band + 0.05 * popPeak;
-          break;
-        case HecwaOrbMode.idle:
-          sizeScale = (0.88 + 0.26 * popPeak - 0.06 * shrinkDip).clamp(0.75, 1.24);
-          radialPush = 1.0 + 0.03 * popPeak;
-          break;
-      }
-
-      // Perspective projection
-      final persp = 2.35 / (2.35 - z2 * 0.58);
-      final sx = center.dx + x1 * sphereRadius * radialPush * persp;
-      final sy = center.dy + y2 * sphereRadius * radialPush * persp;
-
-      // Flowing animated gradient color mapped smoothly across 3D sphere
-      final gradCoord =
-          (x1 * gradCos + y2 * gradSin) * 0.42 + z2 * 0.18 + gradScroll + node.phase * 0.08;
-      var pixelColor = _sampleCyclicGradient(stops, gradCoord);
-
-      // Depth shading + bright highlight when a front pixel pops
-      final depthNorm = ((z2 + 1.0) * 0.5).clamp(0.0, 1.0); // 0 back -> 1 front
-      final highlightAmount =
-          (depthNorm * 0.18 + popPeak * voiceDrive * 0.44).clamp(0.0, 0.62);
-      pixelColor = Color.lerp(pixelColor, Colors.white, highlightAmount)!;
-
-      final alpha = (0.20 + depthNorm * 0.80).clamp(0.18, 1.0);
-      final side =
-          basePixelSide * node.sizeBias * (0.68 + depthNorm * 0.48) * sizeScale;
-
-      final p = projected[i];
-      p.sx = sx;
-      p.sy = sy;
-      p.rz = z2;
-      p.side = side;
-      p.pop = popPeak * voiceDrive;
-      p.color = pixelColor.withValues(alpha: alpha);
-    }
-
-    // Back-to-front depth sort so near pixels cleanly overlap far pixels
-    projected.sort((a, b) => a.rz.compareTo(b.rz));
-
     final fillPaint = Paint()..style = PaintingStyle.fill;
-    final haloPaint = Paint()..style = PaintingStyle.fill;
+    final maxBounceY = pixelStep * 1.45;
 
-    for (var i = 0; i < projected.length; i++) {
-      final p = projected[i];
-      final radius = Radius.circular(p.side * 0.30);
-      final rect = Rect.fromCenter(
-        center: Offset(p.sx, p.sy),
-        width: p.side,
-        height: p.side,
-      );
+    for (var i = 0; i < _hecwa2dPixelNodes.length; i++) {
+      final node = _hecwa2dPixelNodes[i];
 
-      // Subtle luminous bloom around popped front pixels
-      if (p.pop > 0.28 && p.rz > -0.1) {
-        haloPaint.color = p.color.withValues(
-          alpha: (p.pop * (isDark ? 0.34 : 0.24)).clamp(0.0, 0.38),
-        );
-        final haloRect = Rect.fromCenter(
-          center: Offset(p.sx, p.sy),
-          width: p.side * 1.65,
-          height: p.side * 1.65,
-        );
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(haloRect, Radius.circular(p.side * 0.50)),
-          haloPaint,
-        );
+      // Strictly 2D still X position (zero rotation, zero floating).
+      final px = center.dx + node.nx * circleRadius;
+      var py = center.dy + node.ny * circleRadius;
+      var sizeScale = 1.0;
+
+      // Vertical up-and-down motion ONLY when talking / listening / thinking.
+      if (mode == HecwaOrbMode.speaking) {
+        final colWave =
+            math.sin(tau * 6.0 + node.colPhase) *
+            (0.68 + 0.32 * math.cos(tau * 3.0 + node.ny * 2.0));
+        final edgeScale = 1.0 - node.dist * 0.24;
+        py += colWave * maxBounceY * voiceDrive * edgeScale;
+        sizeScale = (0.86 + 0.32 * colWave.abs() * voiceDrive).clamp(0.78, 1.28);
+      } else if (mode == HecwaOrbMode.listening && voiceDrive > 0.03) {
+        final colWave = math.sin(tau * 4.0 + node.colPhase);
+        py += colWave * (pixelStep * 0.95) * voiceDrive * (1.0 - node.dist * 0.28);
+        sizeScale = (0.94 + 0.18 * colWave.abs() * voiceDrive).clamp(0.88, 1.16);
+      } else if (mode == HecwaOrbMode.thinking) {
+        final wave = math.sin(tau * 3.0 - node.nx * 3.2);
+        py += wave * (pixelStep * 0.62) * (1.0 - node.dist * 0.25);
+        sizeScale = (0.92 + 0.16 * wave.abs()).clamp(0.86, 1.12);
       }
 
-      fillPaint.color = p.color;
-      canvas.drawRRect(RRect.fromRectAndRadius(rect, radius), fillPaint);
+      // Smooth flowing 2D diagonal gradient across the still pixel disc.
+      final gradCoord =
+          (node.nx * 0.55 + node.ny * 0.45) * 0.48 + progress * 1.0;
+      var color = _sampleCyclicGradient(stops, gradCoord);
+
+      // Gentle highlight on active talk peaks for crisp readability.
+      if (voiceDrive > 0.1 && mode == HecwaOrbMode.speaking) {
+        final boost = ((sizeScale - 0.92).clamp(0.0, 0.36) * 0.65);
+        color = Color.lerp(color, Colors.white, boost)!;
+      }
+
+      final side = basePixelSide * sizeScale;
+      final rect = Rect.fromCenter(
+        center: Offset(px, py),
+        width: side,
+        height: side,
+      );
+      fillPaint.color = color;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, Radius.circular(side * 0.26)),
+        fillPaint,
+      );
     }
   }
 
@@ -1598,6 +1497,5 @@ class _HecwaPixelOrbPainter extends CustomPainter {
       oldDelegate.progress != progress ||
       oldDelegate.mode != mode ||
       oldDelegate.level != level ||
-      oldDelegate.isDark != isDark ||
-      oldDelegate.primary != primary;
+      oldDelegate.isDark != isDark;
 }
