@@ -88,7 +88,7 @@ test("fails a Hydrogen comparison if flash fallback occurred, an invalid draft i
     return result;
   }, ({ code, stderr }) => {
     assert.equal(code, 1);
-    const failures = stderr.trim().split("\n").map((line) => JSON.parse(line));
+    const failures = stderr.trim().split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line));
     assert.deepEqual(failures.map(({ id }) => id), ["plain-education", "incomplete-bp", "public-pakistan-search"]);
   });
 });
