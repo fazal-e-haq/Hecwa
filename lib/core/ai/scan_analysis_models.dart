@@ -235,7 +235,7 @@ class ExtractedLabTestItem {
           : null,
       unit: (map['unit'] ?? '').toString(),
       referenceRange: (map['referenceRange'] ?? '').toString(),
-      status: (map['status'] ?? 'Normal').toString(),
+      status: (map['status'] ?? 'Unverified').toString(),
       explanationLocalized: (map['explanationLocalized'] ?? '').toString(),
     );
   }
@@ -522,7 +522,14 @@ class DocumentAnalysisResult {
       documentType: record.type,
       clinicOrLabName: (extracted['clinicOrLabName'] ?? '').toString(),
       patientNameOnDoc: (extracted['patientNameOnDoc'] ?? '').toString(),
-      language: language,
+      language:
+          extracted['summaryLanguage'] is String &&
+              (extracted['summaryLanguage'] as String).trim().isNotEmpty
+          ? (extracted['summaryLanguage'] as String).trim()
+          : record.summaryLocalized.trim() == record.summaryEn.trim() &&
+                record.summaryEn.trim().isNotEmpty
+          ? 'en'
+          : 'und',
       modelUsed: 'gemini-3.8-flash',
       summaryLocalized: record.summaryLocalized,
       summaryEn: record.summaryEn,

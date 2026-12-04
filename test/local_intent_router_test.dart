@@ -147,39 +147,42 @@ void main() {
 
   tearDown(() async => db.close());
 
-  test('executes theme, AI language, and profile switch locally in <50ms', () async {
-    ThemeMode? setTheme;
-    HecwaLanguage? setLang;
-    String? selectedProfileId;
+  test(
+    'executes theme, AI language, and profile switch locally in <50ms',
+    () async {
+      ThemeMode? setTheme;
+      HecwaLanguage? setLang;
+      String? selectedProfileId;
 
-    final dark = await router.tryExecute(
-      rawMessage: 'change theme',
-      activeProfile: abu,
-      currentlyDark: false,
-      onSetTheme: (m) async => setTheme = m,
-    );
-    expect(dark, isNotNull);
-    expect(dark!.title, 'Dark Mode Enabled');
-    expect(setTheme, ThemeMode.dark);
+      final dark = await router.tryExecute(
+        rawMessage: 'change theme',
+        activeProfile: abu,
+        currentlyDark: false,
+        onSetTheme: (m) async => setTheme = m,
+      );
+      expect(dark, isNotNull);
+      expect(dark!.title, 'Dark Mode Enabled');
+      expect(setTheme, ThemeMode.dark);
 
-    final langRes = await router.tryExecute(
-      rawMessage: 'speak in Urdu',
-      activeProfile: abu,
-      currentlyDark: true,
-      onSetAssistantLanguage: (l) => setLang = l,
-    );
-    expect(langRes, isNotNull);
-    expect(setLang, HecwaLanguage.urdu);
+      final langRes = await router.tryExecute(
+        rawMessage: 'speak in Urdu',
+        activeProfile: abu,
+        currentlyDark: true,
+        onSetAssistantLanguage: (l) => setLang = l,
+      );
+      expect(langRes, isNotNull);
+      expect(setLang, HecwaLanguage.urdu);
 
-    final switchRes = await router.tryExecute(
-      rawMessage: 'switch to Ammi',
-      activeProfile: abu,
-      currentlyDark: true,
-      onSelectProfile: (id) => selectedProfileId = id,
-    );
-    expect(switchRes, isNotNull);
-    expect(selectedProfileId, ammi.id);
-  });
+      final switchRes = await router.tryExecute(
+        rawMessage: 'switch to Ammi',
+        activeProfile: abu,
+        currentlyDark: true,
+        onSelectProfile: (id) => selectedProfileId = id,
+      );
+      expect(switchRes, isNotNull);
+      expect(selectedProfileId, ammi.id);
+    },
+  );
 
   test('answers exact family member count, cross-profile food update & schedules locally', () async {
     // 1. Exact family count
@@ -282,4 +285,57 @@ void main() {
     );
     expect(emergency, isNull);
   });
+  test(
+    'health records cannot be updated without confirming the exact change',
+    () async {
+      var reviews = 0;
+      final declined = await router.tryExecute(
+        rawMessage: 'Log BP 128/82',
+        activeProfile: ammi,
+        currentlyDark: false,
+        confirmChange: (_, details) async {
+          reviews++;
+          expect(details, contains('Ammi'));
+          expect(details, contains('128/82 mmHg'));
+          return false;
+        },
+      );
+      expect(declined?.mutatedVitals, isFalse);
+      expect(await db.getVitals(ammi.id, type: 'bp'), isEmpty);
+
+      final accepted = await router.tryExecute(
+        rawMessage: 'Log BP 128/82',
+        activeProfile: ammi,
+        currentlyDark: false,
+        confirmChange: (_, _) async => true,
+      );
+      expect(accepted?.mutatedVitals, isTrue);
+      expect(reviews, 1);
+      expect((await db.getVitals(ammi.id, type: 'bp')).single.value, 128);
+      expect(await db.getVitals(abu.id, type: 'bp'), isEmpty);
+    },
+  );
+
+  test(
+    'glucose logging never infers an absent unit or drops decimals',
+    () async {
+      await router.tryExecute(
+        rawMessage: 'Log glucose 6.3',
+        activeProfile: ammi,
+        currentlyDark: false,
+        confirmChange: (_, _) async => true,
+      );
+      expect(await db.getVitals(ammi.id, type: 'sugar'), isEmpty);
+      final saved = await router.tryExecute(
+        rawMessage: 'Log glucose 6.3 mmol/L',
+        activeProfile: ammi,
+        currentlyDark: false,
+        confirmChange: (_, _) async => true,
+      );
+      expect(saved?.mutatedVitals, isTrue);
+      final reading = (await db.getVitals(ammi.id, type: 'sugar')).single;
+      expect(reading.value, 6.3);
+      expect(reading.unit, 'mmol/L');
+    },
+  );
 }

@@ -10,6 +10,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/ai/cloud_agent_service.dart';
+import '../../../core/ai/scan_analysis_models.dart';
 import '../../../core/models/hecwa_models.dart';
 import '../../../core/responsive/responsive_layout.dart';
 import '../../../core/services/image_compression_service.dart';
@@ -29,32 +30,75 @@ enum _ScanDocumentMode {
   final IconData icon;
 }
 
+enum ReportCaptureSource { camera, gallery, file }
+
+/// Open the existing scanner in report-only mode; cancellation returns null.
+Future<DocumentAnalysisResult?> openReportCapture(
+  BuildContext context, {
+  ReportCaptureSource? source,
+}) => Navigator.of(context, rootNavigator: true).push<DocumentAnalysisResult>(
+  MaterialPageRoute<DocumentAnalysisResult>(
+    builder: (_) => ScanHubScreen(reportOnly: true, initialSource: source),
+  ),
+);
+
 /// Clean, distraction-free scanner hub for prescriptions and lab reports.
 class ScanHubScreen extends ConsumerStatefulWidget {
-  const ScanHubScreen({super.key});
+  const ScanHubScreen({super.key, this.reportOnly = false, this.initialSource});
+
+  final bool reportOnly;
+  final ReportCaptureSource? initialSource;
 
   @override
   ConsumerState<ScanHubScreen> createState() => _ScanHubScreenState();
 }
 
 class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
+  static const _maxReportBytes = 12 * 1024 * 1024;
   final ImagePicker _picker = ImagePicker();
 
   _ScanDocumentMode _selectedMode = _ScanDocumentMode.auto;
   bool _isAnalyzing = false;
+  bool _isPicking = false;
   int _stageIndex = 0;
   String? _compressionInfo;
   String? _errorMessage;
   String? _failedSampleAsset;
   Timer? _stageTimer;
 
-  static const _agentStages = [
+  static const _generalAgentStages = [
     'Optimizing image for fast upload...',
     'Reading handwriting & values with AI...',
     'Checking family profile & active medicines...',
     'Auditing duplicate salts, allergies & interactions...',
     'Updating your personalized food guide...',
   ];
+
+  List<String> get _agentStages => widget.reportOnly
+      ? const [
+          'Preparing your document…',
+          'Extracting and summarizing your report…',
+        ]
+      : _generalAgentStages;
+
+  @override
+  void initState() {
+    super.initState();
+    final initialSource = widget.initialSource;
+    if (initialSource != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_launchSource(initialSource));
+      });
+    }
+  }
+
+  Future<void> _launchSource(ReportCaptureSource source) => switch (source) {
+    ReportCaptureSource.camera => _pickImage(
+      kIsWeb ? ImageSource.gallery : ImageSource.camera,
+    ),
+    ReportCaptureSource.gallery => _pickImage(ImageSource.gallery),
+    ReportCaptureSource.file => _pickFile(),
+  };
 
   void _startStageTicker() {
     _stageTimer?.cancel();
@@ -89,6 +133,7 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
     required String mimeType,
     required String documentHint,
     String? assetPath,
+    FamilyProfile? selectedProfile,
   }) async {
     final isOnline = ref.read(connectivityOnlineProvider).valueOrNull ?? true;
     if (!isOnline) {
@@ -101,8 +146,11 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
       return;
     }
 
-    final profile = await _ensureActiveProfile();
-    if (profile == null) return;
+    final profile = selectedProfile ?? await _ensureActiveProfile();
+    if (!mounted || profile == null) return;
+    final languageCode = widget.reportOnly
+        ? ref.read(assistantLanguageProvider).code
+        : ref.read(appSettingsProvider).language.code;
 
     setState(() {
       _isAnalyzing = true;
@@ -127,7 +175,7 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
         }
       }
 
-      final languageCode = ref.read(appSettingsProvider).language.code;
+      if (!mounted) return;
       final result = await ref
           .read(cloudAgentServiceProvider)
           .analyzeDocument(
@@ -137,23 +185,31 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
             languageCode: languageCode,
             documentHint: documentHint,
             imageAssetPath: assetPath,
+            saveRelatedRecords: !widget.reportOnly,
           );
+
+      if (!mounted) return;
 
       ref.read(latestScanResultProvider.notifier).state = result;
       ref.invalidate(activeProfileScansProvider);
-      ref.invalidate(activeProfileVitalsProvider);
-      ref.invalidate(familyProfilesProvider);
+      if (!widget.reportOnly) {
+        ref.invalidate(activeProfileVitalsProvider);
+        ref.invalidate(familyProfilesProvider);
+      }
       ref.invalidate(unsyncedCountProvider);
 
       if (mounted) {
-        context.push('/scan/result');
+        if (widget.reportOnly) {
+          Navigator.of(context).pop(result);
+        } else {
+          context.push('/scan/result');
+        }
       }
     } catch (_) {
       if (mounted) {
         setState(() {
           _failedSampleAsset = assetPath;
-          _errorMessage =
-              'Could not reach Cloud AI right now. Check your connection and try again.';
+          _errorMessage = 'Could not reach Cloud AI right now. Check your connection and try again.';
         });
       }
     } finally {
@@ -182,34 +238,61 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
   }
 
   Future<void> _pickImage(ImageSource source) async {
+    if (_isPicking || _isAnalyzing) return;
+    final selectedProfile = ref.read(activeProfileProvider);
+    setState(() => _isPicking = true);
     try {
       final picked = await _picker.pickImage(
         source: source,
         maxWidth: 1280,
         imageQuality: 85,
       );
-      if (picked == null) return;
+      if (!mounted || picked == null) return;
       final bytes = await picked.readAsBytes();
+      if (!mounted) return;
       await _runScanPipeline(
         rawBytes: bytes,
         mimeType: 'image/jpeg',
         documentHint: _selectedMode.hint,
+        selectedProfile: selectedProfile,
       );
     } catch (_) {
       if (mounted) {
         setState(() => _errorMessage = 'Unable to access camera or gallery.');
       }
+    } finally {
+      if (mounted) setState(() => _isPicking = false);
     }
   }
 
   Future<void> _pickFile() async {
+    if (_isPicking || _isAnalyzing) return;
+    final selectedProfile = ref.read(activeProfileProvider);
+    setState(() => _isPicking = true);
     try {
       final file = await FilePicker.pickFile(
         type: FileType.custom,
         allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png'],
       );
-      if (file == null) return;
+      if (!mounted || file == null) return;
+      final length = await file.length();
+      if (!mounted) return;
+      if (widget.reportOnly &&
+          (length == 0 || (length != null && length > _maxReportBytes))) {
+        setState(
+          () => _errorMessage = 'Choose a non-empty image or PDF up to 12 MB.',
+        );
+        return;
+      }
       final bytes = await file.readAsBytes();
+      if (!mounted) return;
+      if (widget.reportOnly &&
+          (bytes.isEmpty || bytes.length > _maxReportBytes)) {
+        setState(
+          () => _errorMessage = 'Choose a non-empty image or PDF up to 12 MB.',
+        );
+        return;
+      }
       final isPdf = (file.extension ?? '').toLowerCase() == 'pdf';
       await _runScanPipeline(
         rawBytes: bytes,
@@ -219,11 +302,14 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
                   ? 'image/png'
                   : 'image/jpeg'),
         documentHint: _selectedMode.hint,
+        selectedProfile: selectedProfile,
       );
     } catch (_) {
       if (mounted) {
         setState(() => _errorMessage = 'Unable to read selected file.');
       }
+    } finally {
+      if (mounted) setState(() => _isPicking = false);
     }
   }
 
@@ -252,20 +338,25 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
     final tokens = context.hecwaColors;
     final firstName = activeProfile?.name.trim().split(RegExp(r'\s+')).first;
 
+    final busy = _isAnalyzing || _isPicking;
     return HecwaResponsiveLayout(
-      title: l10n.t('scan_report'),
+      title: widget.reportOnly ? 'Add Report' : l10n.t('scan_report'),
       showBackButton: true,
       onBack: () {
-        if (context.canPop()) {
+        if (widget.reportOnly) {
+          Navigator.of(context).pop();
+        } else if (context.canPop()) {
           context.pop();
         } else {
           context.go('/home');
         }
       },
       selectedNavIndex: null,
+      showNavigation: !widget.reportOnly,
+      showAiFab: !widget.reportOnly,
       scrollable: true,
       actions: [
-        if (latestResult != null)
+        if (!widget.reportOnly && latestResult != null)
           AppButton.text(
             onPressed: () => context.push('/scan/result'),
             icon: LucideIcons.history,
@@ -310,15 +401,15 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
                   const SizedBox(height: 18),
                   _DocumentModeSelector(
                     selected: _selectedMode,
-                    disabled: _isAnalyzing,
+                    disabled: busy,
                     onSelected: (mode) => setState(() => _selectedMode = mode),
                   ),
                   const SizedBox(height: 16),
                   BouncyTap(
-                    enabled: !_isAnalyzing,
+                    enabled: !busy,
                     child: AppButton.primary(
                       expand: true,
-                      onPressed: _isAnalyzing
+                      onPressed: busy
                           ? null
                           : () => _pickImage(
                               kIsWeb ? ImageSource.gallery : ImageSource.camera,
@@ -335,7 +426,7 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
                       if (!kIsWeb) ...[
                         Expanded(
                           child: AppButton.outlined(
-                            onPressed: _isAnalyzing
+                            onPressed: busy
                                 ? null
                                 : () => _pickImage(ImageSource.gallery),
                             icon: LucideIcons.image,
@@ -346,7 +437,7 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
                       ],
                       Expanded(
                         child: AppButton.outlined(
-                          onPressed: _isAnalyzing ? null : _pickFile,
+                          onPressed: busy ? null : _pickFile,
                           icon: LucideIcons.fileText,
                           label: 'PDF / File',
                         ),
@@ -375,7 +466,7 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
                           title: 'Al-Shifa Handwritten Parchi',
                           subtitle:
                               'Duplicate salt check, allergy warning & savings',
-                          disabled: _isAnalyzing,
+                          disabled: busy,
                           onTap: () => _runSampleAsset(
                             'assets/demo_samples/sample_parchi_1.jpg',
                             'prescription',
@@ -387,7 +478,7 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
                               'assets/demo_samples/sample_lab_report_1.jpg',
                           title: 'Chughtai Diagnostic Lab',
                           subtitle: 'Sugar, HbA1c, CBC & cholesterol explained',
-                          disabled: _isAnalyzing,
+                          disabled: busy,
                           onTap: () => _runSampleAsset(
                             'assets/demo_samples/sample_lab_report_1.jpg',
                             'lab',
@@ -468,7 +559,9 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
                     ),
                     const SizedBox(height: 16),
                   ],
-                  if (twoColumn)
+                  if (widget.reportOnly)
+                    captureStage
+                  else if (twoColumn)
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [

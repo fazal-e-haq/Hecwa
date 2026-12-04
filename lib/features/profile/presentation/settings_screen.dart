@@ -8,7 +8,6 @@ import '../../../core/database/local_db_repository.dart';
 import '../../../core/localization/hecwa_l10n.dart';
 import '../../../core/responsive/responsive_layout.dart';
 import '../../../core/services/member_profile_extras_store.dart';
-import '../../../core/services/voice_launcher_service.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/theme/hecwa_colors.dart';
 import '../../../core/widgets/app_widgets.dart';
@@ -22,7 +21,6 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _signingOut = false;
-  bool _syncing = false;
 
   Future<void> _confirmAndSignOut() async {
     if (_signingOut) return;
@@ -31,8 +29,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final confirmed = await AppDialog.confirm(
       context: context,
       title: 'Sign out of Hecwa?',
-      message:
-          'Local records on this device will be cleared. Your synced family profiles remain safe when you sign back in.',
+      message: 'Local records on this device will be cleared. Your synced family profiles remain safe when you sign back in.',
       confirmLabel: l10n.t('sign_out'),
       cancelLabel: 'Cancel',
       destructive: true,
@@ -67,40 +64,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
-  Future<void> _syncNow() async {
-    if (_syncing) return;
-    setState(() => _syncing = true);
-    try {
-      final count = await ref.read(syncServiceProvider).syncPendingRecords();
-      ref.invalidate(unsyncedCountProvider);
-      ref.invalidate(familyProfilesProvider);
-      if (mounted) {
-        AppSnackBar.success(
-          context,
-          count > 0
-              ? 'Synced $count pending record${count == 1 ? '' : 's'} to cloud.'
-              : 'All family records are already up to date.',
-        );
-      }
-    } catch (_) {
-      if (mounted) {
-        AppSnackBar.error(
-          context,
-          'Could not sync right now. Check your connection.',
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _syncing = false);
-    }
-  }
-
   Future<void> _openAiLanguageSheet(HecwaLanguage current) async {
     final selected = await AppBottomSheet.show<HecwaLanguage>(
       context: context,
       builder: (ctx) => AppBottomSheet(
         title: 'AI Assistant Language',
-        subtitle:
-            'Applies to AI replies, dictation, and voice. App menus stay English.',
+        subtitle: 'Applies to AI replies, dictation, and voice. App menus stay English.',
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -177,7 +146,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = ref.watch(l10nProvider);
-    final unsyncedCount = ref.watch(unsyncedCountProvider).valueOrNull ?? 0;
     final isDark = context.isDark;
     final tokens = context.hecwaColors;
 
@@ -205,42 +173,34 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               // 1. Appearance & AI Language
               const _SectionLabel(label: 'Appearance & AI Voice'),
               const SizedBox(height: 8),
-              AppCard(
-                padding: EdgeInsets.zero,
-                child: Column(
-                  children: [
-                    AppListTile.toggle(
-                      leadingIcon: isDark ? LucideIcons.moon : LucideIcons.sun,
-                      title: 'Dark Mode',
-                      subtitle: isDark
-                          ? 'Deep emerald dark theme active'
-                          : 'Switch to calm dark emerald theme',
-                      toggleValue: isDark,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
-                      ),
-                      onToggleChanged: (_) => ref
-                          .read(appSettingsProvider.notifier)
-                          .toggleDarkMode(currentlyDark: isDark),
-                    ),
-                    const AppDivider(indent: 68, endIndent: 18),
-                    AppListTile(
-                      leadingIcon: LucideIcons.languages,
-                      title: 'AI Assistant Language',
-                      subtitle:
-                          '${ref.watch(assistantLanguageProvider).nativeName} · ${ref.watch(assistantLanguageProvider).englishName} (AI replies & voice)',
-                      showChevron: true,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 13,
-                      ),
-                      onTap: () => _openAiLanguageSheet(
-                        ref.read(assistantLanguageProvider),
-                      ),
-                    ),
-                  ],
+              AppListTile.toggle(
+                leadingIcon: isDark ? LucideIcons.moon : LucideIcons.sun,
+                title: 'Dark Mode',
+                subtitle: isDark
+                    ? 'Deep emerald dark theme active'
+                    : 'Switch to calm dark emerald theme',
+                toggleValue: isDark,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 12,
                 ),
+                onToggleChanged: (_) => ref
+                    .read(appSettingsProvider.notifier)
+                    .toggleDarkMode(currentlyDark: isDark),
+              ),
+              const AppDivider(indent: 61, endIndent: 6),
+              AppListTile(
+                leadingIcon: LucideIcons.languages,
+                title: 'AI Assistant Language',
+                subtitle:
+                    '${ref.watch(assistantLanguageProvider).nativeName} · ${ref.watch(assistantLanguageProvider).englishName} (AI replies & voice)',
+                showChevron: true,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 13,
+                ),
+                onTap: () =>
+                    _openAiLanguageSheet(ref.read(assistantLanguageProvider)),
               ),
 
               const SizedBox(height: 18),
@@ -248,75 +208,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               // 2. AI & Care (Privacy Policy & Terms live cleanly under Legal below)
               const _SectionLabel(label: 'AI & Care'),
               const SizedBox(height: 8),
-              AppCard(
-                padding: EdgeInsets.zero,
-                child: Column(
-                  children: [
-                    if (VoiceLauncherService.isSupportedPlatform) ...[
-                      AppListTile(
-                        leadingIcon: LucideIcons.mic,
-                        title: 'Hands-Free System Assistant',
-                        subtitle:
-                            'Set Hecwa as your Android assistant or use the Ask Hecwa Quick Tile',
-                        showChevron: true,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 13,
-                        ),
-                        onTap: () async {
-                          final opened = await VoiceLauncherService
-                              .openSystemAssistantSettings();
-                          if (!opened && context.mounted) {
-                            AppSnackBar.show(
-                              context,
-                              'Open Android Settings → Apps → Default apps → Digital assistant app and select Hecwa.',
-                            );
-                          }
-                        },
-                      ),
-                      const AppDivider(indent: 68, endIndent: 18),
-                    ],
-                    AppListTile(
-                      leadingIcon: LucideIcons.bell,
-                      title: 'Reminders & Notifications',
-                      subtitle: 'Review scheduled doses and device alerts',
-                      showChevron: true,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 13,
-                      ),
-                      onTap: () => context.push('/notifications'),
-                    ),
-                    const AppDivider(indent: 68, endIndent: 18),
-                    AppListTile(
-                      leadingIcon: LucideIcons.cloudUpload,
-                      title: 'Cloud Sync',
-                      subtitle: _syncing
-                          ? 'Syncing family records…'
-                          : unsyncedCount > 0
-                          ? '$unsyncedCount record${unsyncedCount == 1 ? '' : 's'} waiting to sync · Tap to sync'
-                          : 'All family records synced',
-                      showChevron: true,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 13,
-                      ),
-                      onTap: _syncing ? null : _syncNow,
-                    ),
-                    const AppDivider(indent: 68, endIndent: 18),
-                    AppListTile(
-                      leadingIcon: LucideIcons.info,
-                      title: 'About Hecwa',
-                      subtitle: 'v1.0.0 · Health care with AI',
-                      showChevron: true,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 13,
-                      ),
-                      onTap: _showAboutDialog,
-                    ),
-                  ],
+              AppListTile(
+                leadingIcon: LucideIcons.bell,
+                title: 'Reminders & Notifications',
+                subtitle: 'Review scheduled doses and device alerts',
+                showChevron: true,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 13,
                 ),
+                onTap: () => context.push('/notifications'),
+              ),
+              const AppDivider(indent: 61, endIndent: 6),
+              AppListTile(
+                leadingIcon: LucideIcons.info,
+                title: 'About Hecwa',
+                subtitle: 'v1.0.0 · Health care with AI',
+                showChevron: true,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 13,
+                ),
+                onTap: _showAboutDialog,
               ),
 
               const SizedBox(height: 18),
@@ -324,71 +237,61 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               // 3. Legal (Terms of Service & Privacy Policy website links)
               _SectionLabel(label: l10n.t('legal_section')),
               const SizedBox(height: 8),
-              AppCard(
-                padding: EdgeInsets.zero,
-                child: Column(
-                  children: [
-                    AppListTile(
-                      leadingIcon: LucideIcons.fileText,
-                      title: l10n.t('terms_of_service'),
-                      subtitle: l10n.t('terms_of_service_sub'),
-                      trailing: Icon(
-                        LucideIcons.externalLink,
-                        size: 16,
-                        color: tokens.textMuted,
-                      ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 13,
-                      ),
-                      onTap: () => HecwaLegalLinks.open(
-                        context,
-                        HecwaLegalLinks.termsOfServiceUrl,
-                        errorMessage: l10n.t('legal_open_error'),
-                      ),
-                    ),
-                    const AppDivider(indent: 68, endIndent: 18),
-                    AppListTile(
-                      leadingIcon: LucideIcons.shieldCheck,
-                      title: l10n.t('privacy_policy'),
-                      subtitle: l10n.t('privacy_policy_sub'),
-                      trailing: Icon(
-                        LucideIcons.externalLink,
-                        size: 16,
-                        color: tokens.textMuted,
-                      ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 13,
-                      ),
-                      onTap: () => HecwaLegalLinks.open(
-                        context,
-                        HecwaLegalLinks.privacyPolicyUrl,
-                        errorMessage: l10n.t('legal_open_error'),
-                      ),
-                    ),
-                  ],
+              AppListTile(
+                leadingIcon: LucideIcons.fileText,
+                title: l10n.t('terms_of_service'),
+                subtitle: l10n.t('terms_of_service_sub'),
+                trailing: Icon(
+                  LucideIcons.externalLink,
+                  size: 16,
+                  color: tokens.textMuted,
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 13,
+                ),
+                onTap: () => HecwaLegalLinks.open(
+                  context,
+                  HecwaLegalLinks.termsOfServiceUrl,
+                  errorMessage: l10n.t('legal_open_error'),
+                ),
+              ),
+              const AppDivider(indent: 61, endIndent: 6),
+              AppListTile(
+                leadingIcon: LucideIcons.shieldCheck,
+                title: l10n.t('privacy_policy'),
+                subtitle: l10n.t('privacy_policy_sub'),
+                trailing: Icon(
+                  LucideIcons.externalLink,
+                  size: 16,
+                  color: tokens.textMuted,
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 13,
+                ),
+                onTap: () => HecwaLegalLinks.open(
+                  context,
+                  HecwaLegalLinks.privacyPolicyUrl,
+                  errorMessage: l10n.t('legal_open_error'),
                 ),
               ),
 
               const SizedBox(height: 18),
 
               // 4. Sign Out (triggers confirmation dialog first)
-              AppCard(
-                padding: EdgeInsets.zero,
-                child: AppListTile(
-                  leadingIcon: LucideIcons.logOut,
-                  leadingTint: tokens.dangerBackground,
-                  iconColor: tokens.dangerForeground,
-                  titleColor: tokens.dangerForeground,
-                  title: l10n.t(_signingOut ? 'signing_out' : 'sign_out'),
-                  showChevron: true,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 13,
-                  ),
-                  onTap: _signingOut ? null : _confirmAndSignOut,
+              AppListTile(
+                leadingIcon: LucideIcons.logOut,
+                leadingTint: tokens.dangerBackground,
+                iconColor: tokens.dangerForeground,
+                titleColor: tokens.dangerForeground,
+                title: l10n.t(_signingOut ? 'signing_out' : 'sign_out'),
+                showChevron: true,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 13,
                 ),
+                onTap: _signingOut ? null : _confirmAndSignOut,
               ),
             ],
           ),

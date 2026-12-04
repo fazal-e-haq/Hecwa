@@ -2,8 +2,8 @@ import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+
 import 'core/router/app_router.dart';
-import 'core/services/voice_launcher_service.dart';
 import 'core/state/app_providers.dart';
 import 'core/theme/app_theme.dart';
 
@@ -18,7 +18,6 @@ class HecwaApp extends ConsumerWidget {
     final router = ref.watch(appRouterProvider);
     final settings = ref.watch(appSettingsProvider);
     ref.watch(syncCoordinatorProvider);
-    ref.watch(voiceLauncherProvider);
 
     return MaterialApp.router(
       title: 'Hecwa — Health care with AI',

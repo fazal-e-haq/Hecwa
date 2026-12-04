@@ -159,3 +159,21 @@ export function canDraftScanReminder(value: {
     Number.isSafeInteger(value.durationDays) && value.durationDays > 0 &&
     Number.isFinite(value.confidence) && value.confidence >= 0.78 && value.confidence <= 1;
 }
+
+const APP_ACTIONS = new Set([
+  "home", "tracker", "addTrackerItem", "reports", "importReport",
+  "family", "memberDetails", "settings", "notifications", "privacy",
+]);
+
+export function validateAssistantAppAction(raw: unknown) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const { kind, itemName } = raw as Record<string, unknown>;
+  if (typeof kind !== "string" || !APP_ACTIONS.has(kind)) return null;
+  const candidate = typeof itemName === "string" ? itemName.trim() : "";
+  return {
+    kind,
+    ...(kind === "addTrackerItem" && candidate.length > 0 &&
+      candidate.length <= 72 && !/[\p{C}:@/]/u.test(candidate)
+      ? { itemName: candidate } : {}),
+  };
+}

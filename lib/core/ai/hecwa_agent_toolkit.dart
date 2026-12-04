@@ -105,7 +105,12 @@ class HecwaAgentToolkit {
             description: 'Name of the food or fruit to add, e.g. "Guava", "Oats Daliya", "Banana", "Grilled Salmon".',
           ),
           'category': Schema.enumString(
-            enumValues: const ['fruits', 'cookedFood', 'vegetables', 'limitAvoid'],
+            enumValues: const [
+              'fruits',
+              'cookedFood',
+              'vegetables',
+              'limitAvoid',
+            ],
             description: 'Which Recommended Food category this belongs to.',
           ),
           'bestTime': Schema.string(
@@ -180,7 +185,14 @@ class HecwaAgentToolkit {
         'Log a vital reading (blood pressure, blood sugar, HbA1c, cholesterol, temperature, or weight) to the user\'s Sehat File and evaluate its trend.',
         parameters: {
           'type': Schema.enumString(
-            enumValues: const ['bp', 'sugar', 'hba1c', 'cholesterol', 'temperature', 'weight'],
+            enumValues: const [
+              'bp',
+              'sugar',
+              'hba1c',
+              'cholesterol',
+              'temperature',
+              'weight',
+            ],
             description: 'Vital reading type.',
           ),
           'value': Schema.number(
@@ -203,9 +215,16 @@ class HecwaAgentToolkit {
         'Update a family member\'s profile age, add or remove a condition, or add/remove an allergy in SQLite & Firestore.',
         parameters: {
           'age': Schema.integer(description: 'New age in years (1 to 120).'),
-          'addCondition': Schema.string(description: 'Health condition to add, e.g. "Hypertension", "Diabetes", "Migraine".'),
-          'removeCondition': Schema.string(description: 'Health condition to remove.'),
-          'addAllergy': Schema.string(description: 'Allergy to record, e.g. "Penicillin", "NSAID", "Peanuts".'),
+          'addCondition': Schema.string(
+            description: 'Health condition to add, e.g. "Hypertension", "Diabetes", "Migraine".',
+          ),
+          'removeCondition': Schema.string(
+            description: 'Health condition to remove.',
+          ),
+          'addAllergy': Schema.string(
+            description:
+                'Allergy to record, e.g. "Penicillin", "NSAID", "Peanuts".',
+          ),
           'removeAllergy': Schema.string(description: 'Allergy to remove.'),
           'memberName': Schema.string(
             description: 'Optional family member name/relation; omit for active profile.',
@@ -304,8 +323,7 @@ class HecwaAgentToolkit {
             toolName: 'add_medication_reminder',
             ok: false,
             responseMap: {'ok': false, 'requiresUserReview': true},
-            humanSummary:
-                'Nothing was added. Open the Tracker review in typed chat to confirm the medicine and its schedule.',
+            humanSummary: 'Nothing was added. Open the Tracker review in typed chat to confirm the medicine and its schedule.',
           );
         case 'mark_dose_status':
           return await _markDoseStatus(
@@ -333,10 +351,16 @@ class HecwaAgentToolkit {
         case 'save_or_recall_health_memory':
           return await _saveOrRecallMemory(
             target: target,
-            action: (args['action'] ?? 'recall').toString().trim().toLowerCase(),
+            action: (args['action'] ?? 'recall')
+                .toString()
+                .trim()
+                .toLowerCase(),
             topic: (args['topic'] ?? '').toString().trim(),
             summary: (args['summary'] ?? '').toString().trim(),
-            status: (args['status'] ?? 'active').toString().trim().toLowerCase(),
+            status: (args['status'] ?? 'active')
+                .toString()
+                .trim()
+                .toLowerCase(),
             languageCode: languageCode,
           );
         case 'get_complete_health_overview':
@@ -431,7 +455,7 @@ class HecwaAgentToolkit {
 
     final existing = DietGuide.fromMap(target.dietGuide);
     var saved = false;
-    if (saveToHome || existing.isEmpty) {
+    if (saveToHome) {
       // Preserve any custom user-added foods when refreshing recommendations.
       final merged = _mergeDietGuides(existing: existing, fresh: generated);
       await _syncService.saveProfile(
@@ -660,7 +684,8 @@ class HecwaAgentToolkit {
         toolName: 'remove_recommended_food',
         ok: false,
         responseMap: {'ok': false, 'removedCount': 0},
-        humanSummary: 'I did not find "$foodName" in ${target.name.split(' ').first}\'s Recommended Food list.',
+        humanSummary:
+            'I did not find "$foodName" in ${target.name.split(' ').first}\'s Recommended Food list.',
       );
     }
 
@@ -713,7 +738,10 @@ class HecwaAgentToolkit {
 
     if (entry != null) {
       for (final otc in entry.otcCandidates) {
-        final conflicts = HecwaHealthRagEngine.findOtcConflicts(otc, riskTokens);
+        final conflicts = HecwaHealthRagEngine.findOtcConflicts(
+          otc,
+          riskTokens,
+        );
         if (conflicts.isEmpty) {
           safeOptions.add({
             'generic': otc.generic,
@@ -858,7 +886,10 @@ class HecwaAgentToolkit {
       return const AgentToolExecutionResult(
         toolName: 'log_vital_reading',
         ok: false,
-        responseMap: {'ok': false, 'error': 'A positive numeric value is required'},
+        responseMap: {
+          'ok': false,
+          'error': 'A positive numeric value is required',
+        },
         humanSummary: 'Please share the numeric reading you want me to log.',
       );
     }
@@ -895,7 +926,7 @@ class HecwaAgentToolkit {
       isConcerning:
           insight?.isElevated ??
           (type == 'bp' && (value >= 140 || (secondaryValue ?? 0) >= 90)) ||
-          (type == 'sugar' && value >= 160),
+              (type == 'sugar' && value >= 160),
     );
     final firstName = target.name.split(' ').first;
     return AgentToolExecutionResult(
@@ -972,7 +1003,8 @@ class HecwaAgentToolkit {
         toolName: 'update_profile_health_info',
         ok: true,
         responseMap: {'ok': true, 'changes': const <String>[]},
-        humanSummary: '${target.name.split(' ').first}\'s profile already reflects that information.',
+        humanSummary:
+            '${target.name.split(' ').first}\'s profile already reflects that information.',
       );
     }
 
@@ -1122,7 +1154,16 @@ class HecwaAgentToolkit {
   static String _titleCaseFood(String raw) {
     final cleaned = raw
         .trim()
-        .replaceAll(RegExp(r'^[\s"“”' "'" r',.;:!?-]+|[\s"“”' "'" r',.;:!?-]+$'), '')
+        .replaceAll(
+          RegExp(
+            r'^[\s"“”'
+            "'"
+            r',.;:!?-]+|[\s"“”'
+            "'"
+            r',.;:!?-]+$',
+          ),
+          '',
+        )
         .replaceAll(RegExp(r'\s+'), ' ');
     if (cleaned.isEmpty) return '';
     return cleaned
@@ -1161,22 +1202,27 @@ class HecwaAgentToolkit {
     return FoodCategory.cooked;
   }
 
-  static String _defaultBestTimeFor(FoodCategory category) => switch (category) {
-    FoodCategory.fruits => 'Mid-morning (11:00 AM) or afternoon snack',
-    FoodCategory.cooked => 'Breakfast (Subah) or Lunch (Dopahar)',
-    FoodCategory.vegetables => 'With Lunch (Dopahar) and Dinner (Raat)',
-    FoodCategory.limit => 'Best kept rare or avoided',
-  };
+  static String _defaultBestTimeFor(FoodCategory category) =>
+      switch (category) {
+        FoodCategory.fruits => 'Mid-morning (11:00 AM) or afternoon snack',
+        FoodCategory.cooked => 'Breakfast (Subah) or Lunch (Dopahar)',
+        FoodCategory.vegetables => 'With Lunch (Dopahar) and Dinner (Raat)',
+        FoodCategory.limit => 'Best kept rare or avoided',
+      };
 
   static String _defaultFoodTagline(
     String name,
     FoodCategory category,
     FamilyProfile profile,
   ) => switch (category) {
-    FoodCategory.fruits => 'Fresh whole fruit added to ${profile.name.split(' ').first}\'s plan',
-    FoodCategory.cooked => 'Wholesome meal added to ${profile.name.split(' ').first}\'s plan',
-    FoodCategory.vegetables => 'Fiber-rich vegetable added to ${profile.name.split(' ').first}\'s plan',
-    FoodCategory.limit => 'Flagged to limit for ${profile.name.split(' ').first}\'s health goals',
+    FoodCategory.fruits =>
+      'Fresh whole fruit added to ${profile.name.split(' ').first}\'s plan',
+    FoodCategory.cooked =>
+      'Wholesome meal added to ${profile.name.split(' ').first}\'s plan',
+    FoodCategory.vegetables =>
+      'Fiber-rich vegetable added to ${profile.name.split(' ').first}\'s plan',
+    FoodCategory.limit =>
+      'Flagged to limit for ${profile.name.split(' ').first}\'s health goals',
   };
 
   static String _buildSmartFoodMedicineNote(
@@ -1186,20 +1232,26 @@ class HecwaAgentToolkit {
     String medLabel,
   ) {
     final lower = foodName.toLowerCase();
-    final medsHay = meds.map((m) => '${m.brand} ${m.salt}'.toLowerCase()).join(' ');
+    final medsHay = meds
+        .map((m) => '${m.brand} ${m.salt}'.toLowerCase())
+        .join(' ');
     if (lower.contains('grapefruit') &&
         (medsHay.contains('atorvastatin') ||
             medsHay.contains('lipitor') ||
             medsHay.contains('amlodipine'))) {
       return 'Caution: Grapefruit can clash with cholesterol or BP medicines ($medLabel). Confirm with your doctor.';
     }
-    if ((lower.contains('milk') || lower.contains('yogurt') || lower.contains('dahi')) &&
+    if ((lower.contains('milk') ||
+            lower.contains('yogurt') ||
+            lower.contains('dahi')) &&
         (medsHay.contains('ciprofloxacin') ||
             medsHay.contains('doxycycline') ||
             medsHay.contains('antibiotic'))) {
       return 'Space dairy 2 hours apart from antibiotics ($medLabel) for full absorption.';
     }
-    if ((lower.contains('banana') || lower.contains('mango') || lower.contains('dates')) &&
+    if ((lower.contains('banana') ||
+            lower.contains('mango') ||
+            lower.contains('dates')) &&
         (profile.conditions.any((c) => c.toLowerCase().contains('diabet')) ||
             medsHay.contains('metformin') ||
             medsHay.contains('insulin'))) {
@@ -1215,12 +1267,14 @@ class HecwaAgentToolkit {
   ) {
     final conds = profile.conditions.join(' ').toLowerCase();
     return [
-      if (category == FoodCategory.fruits) 'Eat whole rather than juiced to keep natural fiber',
+      if (category == FoodCategory.fruits)
+        'Eat whole rather than juiced to keep natural fiber',
       if (conds.contains('hypertension') || conds.contains('blood pressure'))
         'Skip added salt or chaat masala to keep blood pressure steady',
       if (conds.contains('diabet'))
         'Watch portion size to keep post-meal blood sugar stable',
-      if (category == FoodCategory.cooked) 'Use 1–2 tsp healthy oil instead of deep-frying',
+      if (category == FoodCategory.cooked)
+        'Use 1–2 tsp healthy oil instead of deep-frying',
     ];
   }
 
@@ -1232,7 +1286,9 @@ class HecwaAgentToolkit {
       List<FoodRecommendationItem> oldItems,
       List<FoodRecommendationItem> newItems,
     ) {
-      final customOld = oldItems.where((i) => i.id.startsWith('custom_')).toList();
+      final customOld = oldItems
+          .where((i) => i.id.startsWith('custom_'))
+          .toList();
       final out = <FoodRecommendationItem>[...customOld];
       for (final item in newItems) {
         if (!out.any((e) => e.name.toLowerCase() == item.name.toLowerCase())) {

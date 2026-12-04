@@ -278,172 +278,136 @@ void main() {
     );
   });
 
-  group(
-    'Bespoke Hecwa AI Emblem & Long-Press In-Screen Quick Command Overlay',
-    () {
-      testWidgets(
-        'HecwaAiFab renders unique HecwaAiMark and long-pressing opens in-screen overlay & executes commands live',
-        (tester) async {
-          SharedPreferences.setMockInitialValues({'hecwa_lang': 'en'});
-          final prefs = await SharedPreferences.getInstance();
-          final now = DateTime.now().millisecondsSinceEpoch;
-          final db = _InMemoryLocalDb();
+  group('Hecwa AI Tap-Only Launcher', () {
+    testWidgets(
+      'HecwaAiFab ignores a hold and opens the in-app assistant on tap',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({'hecwa_lang': 'en'});
+        final prefs = await SharedPreferences.getInstance();
+        final now = DateTime.now().millisecondsSinceEpoch;
+        final db = _InMemoryLocalDb();
 
-          final ammi = FamilyProfile(
-            id: 'p_quick',
-            name: 'Ammi',
-            relation: 'Mother',
-            age: 62,
-            gender: 'Female',
-            preferredLanguage: 'en',
+        final ammi = FamilyProfile(
+          id: 'p_quick',
+          name: 'Ammi',
+          relation: 'Mother',
+          age: 62,
+          gender: 'Female',
+          preferredLanguage: 'en',
+          updatedAt: now,
+        );
+        await db.upsertProfile(ammi);
+        await db.upsertMedication(
+          MedicationRecord(
+            id: 'med_quick_1',
+            profileId: ammi.id,
+            brand: 'Glucophage',
+            salt: 'Metformin',
+            strength: '500mg',
+            form: 'Tablet',
+            doseCode: 'OD',
+            times: const ['08:00'],
+            withFood: 'after_food',
+            startDate: now,
+            stock: 20,
+            active: true,
             updatedAt: now,
-          );
-          await db.upsertProfile(ammi);
-          await db.upsertMedication(
-            MedicationRecord(
-              id: 'med_quick_1',
-              profileId: ammi.id,
-              brand: 'Glucophage',
-              salt: 'Metformin',
-              strength: '500mg',
-              form: 'Tablet',
-              doseCode: 'OD',
-              times: const ['08:00'],
-              withFood: 'after_food',
-              startDate: now,
-              stock: 20,
-              active: true,
-              updatedAt: now,
+          ),
+        );
+
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final container = ProviderContainer(
+          overrides: [
+            sharedPrefsProvider.overrideWithValue(prefs),
+            localDbProvider.overrideWithValue(db),
+            connectivityOnlineProvider.overrideWith(
+              (ref) => Stream.value(false),
             ),
-          );
+            familyProfilesProvider.overrideWith(
+              () => _WheelProfilesNotifier([ammi]),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
 
-          tester.view.physicalSize = const Size(390, 844);
-          tester.view.devicePixelRatio = 1.0;
-          addTearDown(() {
-            tester.view.resetPhysicalSize();
-            tester.view.resetDevicePixelRatio();
-          });
-
-          final container = ProviderContainer(
-            overrides: [
-              sharedPrefsProvider.overrideWithValue(prefs),
-              localDbProvider.overrideWithValue(db),
-              connectivityOnlineProvider.overrideWith(
-                (ref) => Stream.value(false),
-              ),
-              familyProfilesProvider.overrideWith(
-                () => _WheelProfilesNotifier([ammi]),
-              ),
-            ],
-          );
-          addTearDown(container.dispose);
-
-          final router = GoRouter(
-            initialLocation: '/tracker',
-            routes: [
-              ShellRoute(
-                builder: (context, state, child) =>
-                    HecwaShellScreen(location: state.uri.path, child: child),
-                routes: [
-                  GoRoute(
-                    path: '/tracker',
-                    builder: (_, _) => const HecwaResponsiveLayout(
-                      title: 'Tracker Tab',
-                      body: Text('Tracker Live Screen'),
-                    ),
+        final router = GoRouter(
+          initialLocation: '/tracker',
+          routes: [
+            ShellRoute(
+              builder: (context, state, child) =>
+                  HecwaShellScreen(location: state.uri.path, child: child),
+              routes: [
+                GoRoute(
+                  path: '/tracker',
+                  builder: (_, _) => const HecwaResponsiveLayout(
+                    title: 'Tracker Tab',
+                    body: Text('Tracker Live Screen'),
                   ),
-                  GoRoute(
-                    path: '/assistant',
-                    builder: (_, _) => const Scaffold(
-                      body: Center(child: Text('Full Assistant Route')),
-                    ),
+                ),
+                GoRoute(
+                  path: '/assistant',
+                  builder: (_, _) => const Scaffold(
+                    body: Center(child: Text('Full Assistant Route')),
                   ),
-                ],
-              ),
-            ],
-          );
-          addTearDown(router.dispose);
-
-          await tester.pumpWidget(
-            UncontrolledProviderScope(
-              container: container,
-              child: Consumer(
-                builder: (context, ref, _) {
-                  final settings = ref.watch(appSettingsProvider);
-                  return MaterialApp.router(
-                    theme: AppTheme.light(),
-                    darkTheme: AppTheme.dark(),
-                    themeMode: settings.themeMode,
-                    routerConfig: router,
-                  );
-                },
-              ),
+                ),
+              ],
             ),
-          );
-          await tester.pumpAndSettle();
+          ],
+        );
+        addTearDown(router.dispose);
 
-          // 1. Unique HecwaAiMark is rendered inside HecwaAiFab (NOT generic sparkles)
-          final fabFinder = find.byType(HecwaAiFab);
-          expect(fabFinder, findsOneWidget);
-          expect(
-            find.descendant(of: fabFinder, matching: find.byType(HecwaAiMark)),
-            findsOneWidget,
-          );
-          expect(
-            find.descendant(
-              of: fabFinder,
-              matching: find.byIcon(LucideIcons.sparkles),
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: Consumer(
+              builder: (context, ref, _) {
+                final settings = ref.watch(appSettingsProvider);
+                return MaterialApp.router(
+                  theme: AppTheme.light(),
+                  darkTheme: AppTheme.dark(),
+                  themeMode: settings.themeMode,
+                  routerConfig: router,
+                );
+              },
             ),
-            findsNothing,
-          );
+          ),
+        );
+        await tester.pumpAndSettle();
 
-          // 2. Long press FAB -> opens Siri/Google-style overlay IN THE SAME SCREEN
-          await tester.longPress(fabFinder);
-          await tester.pumpAndSettle();
+        // 1. Unique HecwaAiMark is rendered inside HecwaAiFab (NOT generic sparkles)
+        final fabFinder = find.byType(HecwaAiFab);
+        expect(fabFinder, findsOneWidget);
+        expect(
+          find.descendant(of: fabFinder, matching: find.byType(HecwaAiMark)),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: fabFinder,
+            matching: find.byIcon(LucideIcons.sparkles),
+          ),
+          findsNothing,
+        );
 
-          expect(find.text('Hecwa Quick AI'), findsOneWidget);
-          expect(find.byType(HecwaAiWakeEdgeGlow), findsOneWidget);
-          expect(find.byType(HecwaAiOrb), findsOneWidget);
-          expect(find.text('Full Assistant Route'), findsNothing);
-          expect(find.text('Tracker Live Screen'), findsOneWidget);
+        await tester.longPress(fabFinder);
+        await tester.pumpAndSettle();
+        expect(find.text('Hecwa Quick AI'), findsNothing);
+        expect(find.text('Full Assistant Route'), findsNothing);
+        expect(find.text('Tracker Live Screen'), findsOneWidget);
 
-          // 3. Execute live command #1: Dark Mode right on this screen
-          await tester.enterText(find.byType(TextField), 'dark mode');
-          await tester.testTextInput.receiveAction(TextInputAction.send);
-          await tester.pumpAndSettle();
-          expect(
-            container.read(appSettingsProvider).themeMode,
-            ThemeMode.dark,
-          );
-          expect(find.text('Dark Mode Enabled'), findsOneWidget);
-
-          // 4. Execute live command #2: Log BP 128/82 -> persisted live
-          await tester.enterText(find.byType(TextField), 'log bp 128/82');
-          await tester.testTextInput.receiveAction(TextInputAction.send);
-          await tester.pumpAndSettle();
-          expect(find.text('Logged BP 128/82 mmHg'), findsOneWidget);
-          expect(
-            db.vitals.any(
-              (v) => v.type == 'bp' && v.value == 128 && v.secondaryValue == 82,
-            ),
-            isTrue,
-          );
-
-          // 5. Execute live command #3: Mark next dose taken -> persisted live
-          await tester.enterText(
-            find.byType(TextField),
-            'mark next dose taken',
-          );
-          await tester.testTextInput.receiveAction(TextInputAction.send);
-          await tester.pumpAndSettle();
-          expect(find.text('Marked Glucophage Taken'), findsOneWidget);
-          expect(db.doseLogs.any((d) => d.status == 'taken'), isTrue);
-
-          expect(tester.takeException(), isNull);
-        },
-      );
-    },
-  );
+        await tester.tap(fabFinder);
+        await tester.pumpAndSettle();
+        expect(find.text('Full Assistant Route'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
 
   group('Multi-Viewport Responsive Matrix (Mobile, Small Tablet & Big Tablet)', () {
     for (final entry in const [
@@ -526,7 +490,8 @@ void main() {
             expect(
               tester.takeException(),
               isNull,
-              reason: 'Overflow or error on ${screen.runtimeType} at ${entry.$1}',
+              reason:
+                  'Overflow or error on ${screen.runtimeType} at ${entry.$1}',
             );
           }
         },

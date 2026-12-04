@@ -1,8 +1,9 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show kLongPressTimeout;
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../features/assistant/presentation/hecwa_quick_command_overlay.dart';
 import '../../../theme/hecwa_colors.dart';
 import '../../hecwa_ai_orb.dart';
 import '../liquid_nav_bar.dart';
@@ -91,10 +92,7 @@ class HecwaBottomBar extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (trailing != null) ...[
-                  const SizedBox(width: 12),
-                  trailing!,
-                ],
+                if (trailing != null) ...[const SizedBox(width: 12), trailing!],
               ],
             ),
           ),
@@ -109,7 +107,6 @@ class HecwaBottomBar extends StatelessWidget {
 ///
 /// - **Tap**: Records its screen position and expands into the full Hecwa AI
 ///   Assistant screen (de-expanding back into this circle on close).
-/// - **Long press**: Opens the in-screen Quick Command Overlay.
 /// - **Custom AI icon**: Drop your icon at [customIconAsset] (`assets/icons/ai_icon.png`)
 ///   or pass [iconAsset]; automatically falls back to [HecwaAiMark] until provided.
 class HecwaAiFab extends StatefulWidget {
@@ -117,7 +114,6 @@ class HecwaAiFab extends StatefulWidget {
     super.key,
     required this.onTap,
     required this.tooltip,
-    this.onLongPress,
     this.isActive = false,
     this.iconAsset,
     this.size = 58,
@@ -127,7 +123,6 @@ class HecwaAiFab extends StatefulWidget {
   static const String customIconAsset = 'assets/icons/ai_icon.png';
 
   final VoidCallback onTap;
-  final VoidCallback? onLongPress;
   final String tooltip;
   final bool isActive;
   final String? iconAsset;
@@ -139,19 +134,20 @@ class HecwaAiFab extends StatefulWidget {
 
 class _HecwaAiFabState extends State<HecwaAiFab> {
   bool _pressed = false;
+  bool _held = false;
+  Timer? _pressWindow;
+  int? _pointer;
 
   void _handleTap() {
+    if (_held) return;
     HecwaAiTransitionOrigin.recordFromContext(context);
     widget.onTap();
   }
 
-  void _handleLongPress() {
-    setState(() => _pressed = false);
-    if (widget.onLongPress != null) {
-      widget.onLongPress!();
-    } else {
-      showHecwaQuickCommandOverlay(context);
-    }
+  @override
+  void dispose() {
+    _pressWindow?.cancel();
+    super.dispose();
   }
 
   @override
@@ -171,62 +167,84 @@ class _HecwaAiFabState extends State<HecwaAiFab> {
     );
 
     return Tooltip(
-      message: '${widget.tooltip} · Hold for Quick AI',
+      message: widget.tooltip,
+      triggerMode: TooltipTriggerMode.manual,
       child: Semantics(
         button: true,
         label: widget.tooltip,
-        hint: 'Tap to expand Hecwa AI, long press for quick commands',
-        child: GestureDetector(
+        hint: 'Opens the in-app assistant',
+        onTap: widget.onTap,
+        child: Listener(
           behavior: HitTestBehavior.opaque,
-          onTapDown: (_) => setState(() => _pressed = true),
-          onTapUp: (_) => setState(() => _pressed = false),
-          onTapCancel: () => setState(() => _pressed = false),
-          onTap: _handleTap,
-          onLongPress: _handleLongPress,
-          child: AnimatedScale(
-            scale: _pressed ? 0.90 : 1.0,
-            duration: const Duration(milliseconds: 120),
-            curve: Curves.easeOutCubic,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
+          onPointerDown: (event) {
+            if (_pointer != null) return;
+            _pointer = event.pointer;
+            _held = false;
+            _pressWindow?.cancel();
+            _pressWindow = Timer(kLongPressTimeout, () => _held = true);
+          },
+          onPointerUp: (event) {
+            if (_pointer != event.pointer) return;
+            _pressWindow?.cancel();
+            _pointer = null;
+          },
+          onPointerCancel: (event) {
+            if (_pointer != event.pointer) return;
+            _pressWindow?.cancel();
+            _pointer = null;
+          },
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
+            onTapDown: (_) => setState(() => _pressed = true),
+            onTapUp: (_) => setState(() => _pressed = false),
+            onTapCancel: () => setState(() => _pressed = false),
+            onTap: _handleTap,
+            child: AnimatedScale(
+              scale: _pressed ? 0.90 : 1.0,
+              duration: const Duration(milliseconds: 120),
               curve: Curves.easeOutCubic,
-              width: dim,
-              height: dim,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: colors.primary,
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [colors.primary, tokens.primaryGradientEnd],
-                ),
-                border: Border.all(
-                  color: widget.isActive || _pressed
-                      ? Colors.white.withValues(alpha: 0.92)
-                      : (isDark
-                            ? Colors.white.withValues(alpha: 0.22)
-                            : Colors.white.withValues(alpha: 0.65)),
-                  width: widget.isActive || _pressed ? 2.2 : 1.5,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: colors.primary.withValues(
-                      alpha: _pressed ? 0.50 : (isDark ? 0.40 : 0.34),
-                    ),
-                    blurRadius: _pressed ? 22 : 16,
-                    offset: const Offset(0, 6),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOutCubic,
+                width: dim,
+                height: dim,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: colors.primary,
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [colors.primary, tokens.primaryGradientEnd],
                   ),
-                ],
-              ),
-              child: Center(
-                child: Image.asset(
-                  widget.iconAsset ?? HecwaAiFab.customIconAsset,
-                  width: iconSize,
-                  height: iconSize,
-                  cacheWidth: cachePx,
-                  fit: BoxFit.contain,
-                  gaplessPlayback: true,
-                  errorBuilder: (_, _, _) => fallbackMark,
+                  border: Border.all(
+                    color: widget.isActive || _pressed
+                        ? Colors.white.withValues(alpha: 0.92)
+                        : (isDark
+                              ? Colors.white.withValues(alpha: 0.22)
+                              : Colors.white.withValues(alpha: 0.65)),
+                    width: widget.isActive || _pressed ? 2.2 : 1.5,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: colors.primary.withValues(
+                        alpha: _pressed ? 0.50 : (isDark ? 0.40 : 0.34),
+                      ),
+                      blurRadius: _pressed ? 22 : 16,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Center(
+                  child: Image.asset(
+                    widget.iconAsset ?? HecwaAiFab.customIconAsset,
+                    width: iconSize,
+                    height: iconSize,
+                    cacheWidth: cachePx,
+                    fit: BoxFit.contain,
+                    gaplessPlayback: true,
+                    errorBuilder: (_, _, _) => fallbackMark,
+                  ),
                 ),
               ),
             ),

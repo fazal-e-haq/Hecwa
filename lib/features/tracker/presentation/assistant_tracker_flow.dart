@@ -7,12 +7,28 @@ import '../../../core/widgets/reminder_time_picker.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/utils/hecwa_id.dart';
 
+/// Inventory decrements by one on a completed reminder. Only show inventory
+/// when one tracked unit can reasonably mean one discrete dose, not a bottle,
+/// tube, or multi-use applicator.
+bool trackerUsesDoseUnitStock(String form) => const {
+  'tablet',
+  'tablets',
+  'capsule',
+  'capsules',
+}.contains(form.trim().toLowerCase());
+
 class AssistantTrackerRequest {
-  const AssistantTrackerRequest({this.suggestedLabel});
+  const AssistantTrackerRequest({
+    this.suggestedLabel,
+    this.suggestedForm,
+    this.suggestedUsage,
+  });
 
   /// Only copied from a user's own explicit medicine name, never from an AI
   /// answer, search result, voice guess, or an extracted prescription.
   final String? suggestedLabel;
+  final String? suggestedForm;
+  final String? suggestedUsage;
 }
 
 class AssistantTrackerFlow {
@@ -22,7 +38,7 @@ class AssistantTrackerFlow {
   }) {
     final input = message.trim();
     final command = RegExp(
-      r'^(?:ok(?:ay)?[ ,]+|please\s+)?(?:add|save|set|put|track|schedule)\s+(?:the\s+)?(.{1,100}?)\s+(?:to|in|into|on)\s+(?:my\s+|the\s+)?(?:medicine\s+)?(?:tracker|reminders?|schedule)[.!]?\s*$',
+      r'^(?:ok(?:ay)?[ ,]+|please\s+)?(?:add|save|set|put|track|schedule)\s+(?:the\s+)?(.{1,100}?)\s+(?:to|in|into|on)\s+(?:my\s+|the\s+)?(?:(?:medicine|health)\s+)?(?:tracker|reminders?|schedule)[.!]?\s*$',
       caseSensitive: false,
       unicode: true,
     ).firstMatch(input);
@@ -37,10 +53,10 @@ class AssistantTrackerFlow {
     ).hasMatch(input);
     if (command == null && reminder == null && !localized) return null;
 
-    final subject = command?.group(1)?.trim();
+    final subject = (command?.group(1) ?? reminder?.group(1))?.trim();
     if (subject != null &&
         RegExp(
-          r'\b(food|fruit|diet|allergy|condition)\b',
+          r'\b(food|fruit|diet|allergy|condition|blood pressure|blood sugar|bp|glucose)\b',
           caseSensitive: false,
         ).hasMatch(subject)) {
       return null;
@@ -48,7 +64,25 @@ class AssistantTrackerFlow {
     final exact = subject == null
         ? null
         : (_explicitLabel(subject) ?? _namedSubject(subject));
-    if (exact != null) return AssistantTrackerRequest(suggestedLabel: exact);
+    if (exact != null) {
+      return AssistantTrackerRequest(
+        suggestedLabel: exact,
+        suggestedForm: RegExp(
+          r'^(tablet|capsule|syrup|serum|cream|gel|drops|spray|supplement)\s+',
+          caseSensitive: false,
+        ).firstMatch(subject!)?.group(1),
+      );
+    }
+    // Do not substitute an older product if this turn named something new
+    // that could not be parsed as a label.
+    if (!localized &&
+        (subject == null ||
+            !RegExp(
+              r'^(?:it|this|that)(?:\s+(?:item|product|medicine|tablet|syrup|serum|supplement))?$',
+              caseSensitive: false,
+            ).hasMatch(subject))) {
+      return const AssistantTrackerRequest();
+    }
     // No recency guess: if the user named multiple distinct products, require
     // their choice instead of assuming "it" means the last result.
     final fromHistory = previousUserMessages
@@ -67,7 +101,7 @@ class AssistantTrackerFlow {
   /// not product verification. Reject pronouns, general nouns and dose syntax.
   static String? _namedSubject(String text) {
     final match = RegExp(
-      r'^(?:(?:medicine|syrup|tablet)\s+)?([\p{L}][\p{L}\p{M}\p{Nd}\-]{2,35})$',
+      r'^(?:(?:medicine|syrup|tablet|capsule|serum|cream|gel|drops|spray|supplement)\s+)?([\p{L}][\p{L}\p{M}\p{Nd}\-]{2,35})$',
       caseSensitive: false,
       unicode: true,
     ).firstMatch(text);
@@ -83,6 +117,14 @@ class AssistantTrackerFlow {
           'medication',
           'tablet',
           'syrup',
+          'serum',
+          'cream',
+          'gel',
+          'drops',
+          'spray',
+          'supplement',
+          'capsule',
+          'injection',
           'dose',
           'dawa',
           'yeh',
@@ -95,7 +137,7 @@ class AssistantTrackerFlow {
 
   static String? _explicitLabel(String text) {
     final match = RegExp(
-      r'^\s*(?:medicine name|label(?: name)?|brand)\s*:\s*([\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .+\-]{1,59})\s*$',
+      r'^\s*(?:medicine name|item name|serum name|product name|label(?: name)?|brand)\s*:\s*([\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .+\-]{1,59})\s*$',
       caseSensitive: false,
       unicode: true,
     ).firstMatch(text);
@@ -103,7 +145,7 @@ class AssistantTrackerFlow {
     // Candidate text can be reviewed only when it was given as the topic of an
     // exact, separately phrased public lookup, not as symptoms or dosing.
     final lookup = RegExp(
-      r'^\s*(?:please\s+)?(?:search(?:\s+for)?|look up)\s+(?:the\s+)?(?:medicine|syrup|tablet)\s+([A-Za-z][A-Za-z0-9.+\-]*(?:\s+[A-Za-z][A-Za-z0-9.+\-]*){0,2}?)(?:\s+in\s+Pakistan)?[.!?]?\s*$',
+      r'^\s*(?:please\s+)?(?:search(?:\s+for)?|look up)\s+(?:the\s+)?(?:medicine|syrup|tablet|capsule|serum|cream|gel|drops|spray|supplement)\s+([A-Za-z][A-Za-z0-9.+\-]*(?:\s+[A-Za-z][A-Za-z0-9.+\-]*){0,2}?)(?:\s+in\s+Pakistan)?[.!?]?\s*$',
       caseSensitive: false,
       unicode: true,
     ).firstMatch(text);
@@ -146,13 +188,20 @@ class _TrackerReview extends ConsumerStatefulWidget {
 class _TrackerReviewState extends ConsumerState<_TrackerReview> {
   final _form = GlobalKey<FormState>();
   late final _label = TextEditingController(
-    text: widget.request.suggestedLabel,
+    text: _seed(widget.request.suggestedLabel, 80),
   );
   final _strength = TextEditingController();
-  final _formulation = TextEditingController();
-  final _dose = TextEditingController();
+  late String? _selectedForm = _knownForm(widget.request.suggestedForm);
+  late final _formulation = TextEditingController(
+    text: _selectedForm == _other
+        ? _seed(widget.request.suggestedForm, 40)
+        : null,
+  );
+  late final _dose = TextEditingController(
+    text: _seed(widget.request.suggestedUsage, 40),
+  );
   final _stock = TextEditingController();
-  final _id = HecwaId.prefixed('med_chat');
+  final _id = HecwaId.prefixed('med');
   final _times = <TimeOfDay>[];
   String? _food;
   String? _error;
@@ -171,10 +220,48 @@ class _TrackerReviewState extends ConsumerState<_TrackerReview> {
   String _time(TimeOfDay time) =>
       '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
 
+  static const _other = 'other';
+  static const _forms = <String, String>{
+    'tablet': 'Tablet',
+    'capsule': 'Capsule',
+    'syrup': 'Syrup',
+    'oral liquid': 'Other oral liquid',
+    'serum': 'Serum',
+    'cream': 'Cream',
+    'gel': 'Gel',
+    'ointment': 'Ointment',
+    'drops': 'Drops',
+    'spray': 'Spray',
+    'inhaler': 'Inhaler',
+    'patch': 'Patch',
+    'injection': 'Injection',
+    'supplement': 'Supplement',
+    _other: 'Other',
+  };
+
+  static String? _seed(String? value, int limit) {
+    final text = value?.trim() ?? '';
+    return text.isEmpty ||
+            text.length > limit ||
+            RegExp(r'[\x00-\x1f\x7f]').hasMatch(text)
+        ? null
+        : text;
+  }
+
+  static String? _knownForm(String? form) {
+    final literal = _seed(form, 40);
+    if (literal == null) return null;
+    final key = literal.toLowerCase();
+    return _forms.containsKey(key) ? key : _other;
+  }
+
+  String get _itemForm =>
+      _selectedForm == _other ? _formulation.text.trim() : _selectedForm ?? '';
+
   static const _foodLabels = {
     'before_food': 'Before food',
     'after_food': 'After food',
-    'anytime': 'No meal timing required',
+    'anytime': 'No instruction / not applicable',
   };
 
   Widget _field(
@@ -193,7 +280,7 @@ class _TrackerReviewState extends ConsumerState<_TrackerReview> {
       if (text.isEmpty) {
         return optional ? null : 'Enter this from the label or directions';
       }
-      if (text.length > maxCharacters) {
+      if (_seed(text, maxCharacters) == null) {
         return 'Use at most $maxCharacters characters';
       }
       if (maxNumber != null) {
@@ -223,6 +310,7 @@ class _TrackerReviewState extends ConsumerState<_TrackerReview> {
 
   void _showReview() {
     if (!_form.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
     if (_times.isEmpty || _food == null || !_ongoing) {
       setState(
         () => _error = 'Choose a time and meal instruction, and confirm these daily reminders are ongoing.',
@@ -255,8 +343,7 @@ class _TrackerReviewState extends ConsumerState<_TrackerReview> {
       if (!mounted) return;
       if (ref.read(activeProfileProvider)?.id != widget.profile.id) {
         setState(
-          () => _error =
-              'The active family member changed. No medicine was saved.',
+          () => _error = 'The active family member changed. No item was saved.',
         );
         return;
       }
@@ -268,12 +355,14 @@ class _TrackerReviewState extends ConsumerState<_TrackerReview> {
           brand: _label.text.trim(),
           salt: '',
           strength: _strength.text.trim(),
-          form: _formulation.text.trim(),
+          form: _itemForm,
           doseCode: _dose.text.trim(),
           times: _times.map(_time).toList(growable: false),
           withFood: _food!,
           startDate: now.millisecondsSinceEpoch,
-          stock: int.tryParse(_stock.text.trim()) ?? 0,
+          stock: trackerUsesDoseUnitStock(_itemForm)
+              ? (int.tryParse(_stock.text.trim()) ?? 0)
+              : 0,
           updatedAt: now.millisecondsSinceEpoch,
         ),
         profileName: widget.profile.name,
@@ -281,11 +370,12 @@ class _TrackerReviewState extends ConsumerState<_TrackerReview> {
       );
       if (!mounted) return;
       ref.invalidate(activeProfileMedicationsProvider);
+      ref.invalidate(totalEstimatedPkrSavingsProvider);
       ref.invalidate(unsyncedCountProvider);
       Navigator.of(context).pop(true);
     } catch (_) {
       if (mounted) {
-        setState(() => _error = 'Could not save this medicine. Try again.');
+        setState(() => _error = 'Could not save this item. Try again.');
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -296,9 +386,7 @@ class _TrackerReviewState extends ConsumerState<_TrackerReview> {
   Widget build(BuildContext context) => PopScope(
     canPop: !_saving,
     child: AlertDialog(
-      title: Text(
-        _review ? 'Confirm tracker entry' : 'Add medicine to Tracker',
-      ),
+      title: Text(_review ? 'Confirm tracker entry' : 'Add to Tracker'),
       content: SingleChildScrollView(
         child: _review
             ? Column(
@@ -309,12 +397,19 @@ class _TrackerReviewState extends ConsumerState<_TrackerReview> {
                     'Family member: ${widget.profile.name} (${widget.profile.relation})',
                   ),
                   Text(
-                    'Medicine: ${_label.text.trim()} · ${_strength.text.trim()} · ${_formulation.text.trim()}',
+                    [
+                      'Item: ${_label.text.trim()}',
+                      if (_strength.text.trim().isNotEmpty)
+                        _strength.text.trim(),
+                      _itemForm,
+                    ].join(' · '),
                   ),
-                  Text('Dose: ${_dose.text.trim()}'),
+                  if (_dose.text.trim().isNotEmpty)
+                    Text('Directions: ${_dose.text.trim()}'),
                   Text('Daily reminders: ${_times.map(_time).join(", ")}'),
                   Text('Meal instruction: ${_foodLabels[_food]}'),
-                  if (_stock.text.trim().isNotEmpty)
+                  if (trackerUsesDoseUnitStock(_itemForm) &&
+                      _stock.text.trim().isNotEmpty)
                     Text('Stock: ${_stock.text.trim()}'),
                   const SizedBox(height: 12),
                   const Text(
@@ -331,32 +426,55 @@ class _TrackerReviewState extends ConsumerState<_TrackerReview> {
                   children: [
                     Text('For ${widget.profile.name}'),
                     const Text(
-                      'Copy the exact details from the label and your directions. Nothing is added yet.',
+                      'Add medicine, serum, or another health item. Copy any directions from the label or your care team; do not guess. Nothing saves yet.',
                     ),
-                    _field(_label, 'Exact medicine name'),
+                    _field(_label, 'Exact item name'),
+                    DropdownButtonFormField<String>(
+                      key: const ValueKey('tracker-item-form'),
+                      initialValue: _selectedForm,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'Item form'),
+                      items: _forms.entries
+                          .map(
+                            (form) => DropdownMenuItem(
+                              value: form.key,
+                              child: Text(form.value),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (value) =>
+                          setState(() => _selectedForm = value),
+                      validator: (value) =>
+                          value == null ? 'Select the form on the label' : null,
+                    ),
+                    if (_selectedForm == _other)
+                      _field(
+                        _formulation,
+                        'Enter item form',
+                        maxCharacters: 40,
+                      ),
                     _field(
                       _strength,
-                      'Strength or concentration',
+                      'Strength or concentration (if applicable)',
                       maxCharacters: 60,
-                    ),
-                    _field(
-                      _formulation,
-                      'Form (tablet, syrup, etc.)',
-                      maxCharacters: 40,
+                      optional: true,
                     ),
                     _field(
                       _dose,
-                      'Amount per dose as directed',
+                      'Prescribed directions or amount (optional)',
                       maxCharacters: 40,
-                    ),
-                    _field(
-                      _stock,
-                      'Stock on hand (optional)',
-                      maxNumber: 9999,
                       optional: true,
                     ),
+                    if (trackerUsesDoseUnitStock(_itemForm))
+                      _field(
+                        _stock,
+                        'Doses remaining (optional)',
+                        maxNumber: 9999,
+                        optional: true,
+                      ),
                     DropdownButtonFormField<String>(
                       initialValue: _food,
+                      isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'Meal instruction',
                       ),
@@ -391,7 +509,7 @@ class _TrackerReviewState extends ConsumerState<_TrackerReview> {
                       contentPadding: EdgeInsets.zero,
                       title: const Text('These are ongoing daily reminders'),
                       subtitle: const Text(
-                        'Do not use this flow for a medicine with a scheduled stop date.',
+                        'Only use this for items without a scheduled stop date.',
                       ),
                       onChanged: (value) =>
                           setState(() => _ongoing = value ?? false),

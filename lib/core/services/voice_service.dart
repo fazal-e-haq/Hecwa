@@ -141,6 +141,7 @@ class VoiceServiceNotifier extends Notifier<VoicePlaybackState> {
     required String text,
     required String languageCode,
     bool preferOffline = false,
+    bool strictLocale = false,
   }) async {
     if (state.activeId == id &&
         (state.status == VoiceStatus.playing ||
@@ -208,11 +209,22 @@ class VoiceServiceNotifier extends Notifier<VoicePlaybackState> {
       if (generation != _generation) return;
       final tts = _ensureLocalTts();
       final locale = speechLocale(languageCode);
-      try {
-        await tts.setLanguage(locale);
-      } catch (_) {
-        if (!kIsWeb) {
-          await tts.setLanguage('en-US');
+      if (strictLocale) {
+        final available = await tts.isLanguageAvailable(locale);
+        if (available != true && available != 1) {
+          throw StateError('Selected speech language is not available');
+        }
+        final selected = await tts.setLanguage(locale);
+        if (selected != true && selected != 1) {
+          throw StateError('Selected speech language could not be applied');
+        }
+      } else {
+        try {
+          await tts.setLanguage(locale);
+        } catch (_) {
+          if (!kIsWeb) {
+            await tts.setLanguage('en-US');
+          }
         }
       }
       await tts.setSpeechRate(0.46);

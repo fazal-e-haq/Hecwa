@@ -114,15 +114,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/assistant',
-        pageBuilder: (context, state) => circularExpandPage(
-          state,
-          AssistantScreen(
-            initialPrompt: state.uri.queryParameters['q'],
-            autoListen: state.uri.queryParameters['autolisten'] == '1',
-            speakReplies: state.uri.queryParameters['speak'] == '1',
-            voiceSessionNonce: state.uri.queryParameters['ts'],
-          ),
-        ),
+        pageBuilder: (context, state) =>
+            circularExpandPage(state, const AssistantScreen()),
         routes: [
           GoRoute(
             path: 'teach-back',
