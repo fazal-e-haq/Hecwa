@@ -8,8 +8,10 @@ import 'package:hecwa/core/state/app_providers.dart';
 import 'package:hecwa/core/theme/app_theme.dart';
 import 'package:hecwa/core/services/auth_service.dart';
 import 'package:hecwa/features/auth/presentation/auth_screen.dart';
+import 'package:hecwa/core/widgets/card/app_card.dart';
 import 'package:hecwa/core/widgets/navigation/appBar/app_bar.dart';
 import 'package:hecwa/core/widgets/navigation/bottomBar/bottom_bar.dart';
+import 'package:hecwa/features/profile/presentation/profile_settings_screen.dart';
 import 'package:hecwa/features/profile/presentation/settings_screen.dart';
 import 'package:hecwa/features/onboarding/presentation/onboarding_screen.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -47,7 +49,88 @@ class _Profiles extends FamilyProfilesNotifier {
   Future<List<FamilyProfile>> build() async => [];
 }
 
+class _SelectableProfiles extends FamilyProfilesNotifier {
+  @override
+  Future<List<FamilyProfile>> build() async {
+    const primary = FamilyProfile(
+      id: 'a',
+      name: 'Ayesha Khan',
+      relation: 'Self',
+      age: 30,
+      gender: 'Female',
+      preferredLanguage: 'en',
+      updatedAt: 0,
+    );
+    return [
+      primary,
+      primary.copyWith(id: 'b', name: 'Sana Khan', relation: 'Sister'),
+    ];
+  }
+}
+
 void main() {
+  testWidgets('family member first tap selects, second tap opens details', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final container = ProviderContainer(
+      overrides: [
+        sharedPrefsProvider.overrideWithValue(prefs),
+        authStateProvider.overrideWith((ref) => Stream.value(_User())),
+        familyProfilesProvider.overrideWith(_SelectableProfiles.new),
+        unsyncedCountProvider.overrideWith((ref) async => 0),
+        totalEstimatedPkrSavingsProvider.overrideWith((ref) async => 0),
+      ],
+    );
+    addTearDown(container.dispose);
+    final router = GoRouter(
+      initialLocation: '/profile',
+      routes: [
+        GoRoute(
+          path: '/profile',
+          builder: (_, _) => const ProfileSettingsScreen(),
+          routes: [
+            GoRoute(
+              path: 'member/:id',
+              builder: (_, state) => Scaffold(
+                body: Text('Details for ${state.pathParameters['id']}'),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp.router(
+          theme: AppTheme.light(),
+          routerConfig: router,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final member = find.bySemanticsLabel('Sana Khan, Sister');
+    expect(member, findsOneWidget);
+    expect(container.read(activeProfileProvider)?.id, 'a');
+
+    await tester.tap(member);
+    await tester.pumpAndSettle();
+    expect(container.read(activeProfileProvider)?.id, 'b');
+    expect(router.routerDelegate.currentConfiguration.uri.path, '/profile');
+    expect(find.text('Details for b'), findsNothing);
+
+    await tester.tap(member);
+    await tester.pumpAndSettle();
+    expect(find.text('Details for b'), findsOneWidget);
+    expect(container.read(activeProfileProvider)?.id, 'b');
+    await tester.pumpWidget(const SizedBox());
+    semantics.dispose();
+  });
+
   testWidgets(
     'Firebase rejects credentials at the password field and editing clears the error',
     (tester) async {
@@ -352,7 +435,15 @@ void main() {
           find.text(container.read(l10nProvider).t('privacy_title')),
           findsNothing,
         );
-        expect(find.text('Cloud Sync'), findsOneWidget);
+        expect(find.text('Cloud Sync'), findsNothing);
+        expect(find.text('Hands-Free System Assistant'), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byType(SettingsScreen),
+            matching: find.byType(AppCard),
+          ),
+          findsNothing,
+        );
         expect(find.text('Privacy Policy'), findsOneWidget);
 
         // Sign Out shows confirmation dialog first before signing out

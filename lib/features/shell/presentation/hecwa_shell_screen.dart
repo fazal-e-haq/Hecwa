@@ -8,7 +8,6 @@ import '../../../core/state/app_providers.dart';
 import '../../../core/theme/hecwa_colors.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/hecwa_ai_orb.dart';
-import '../../assistant/presentation/hecwa_quick_command_overlay.dart';
 
 /// Responsive Hecwa 2.0 shell:
 /// - Mobile (`< 600px`): [MobileLayout] with 4-tab liquid-dome [HecwaBottomBar] + [HecwaAiFab].
@@ -162,66 +161,61 @@ class HecwaShellScreen extends ConsumerWidget {
                           final item = desktopItems[idx];
                           final selected = idx == activeIdx;
                           final isAssistantItem = item.$3 == '/assistant';
-                          return GestureDetector(
-                            onLongPress: isAssistantItem
-                                ? () => showHecwaQuickCommandOverlay(context)
-                                : null,
-                            child: BouncyTap(
-                              onTap: () => isAssistantItem
-                                  ? context.push('/assistant')
-                                  : context.go(item.$3),
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 200),
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: extended ? 16 : 0,
-                                  vertical: 13,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: selected
-                                      ? tokens.primarySoftTint
-                                      : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(16),
-                                ),
-                                child: Row(
-                                  mainAxisAlignment: extended
-                                      ? MainAxisAlignment.start
-                                      : MainAxisAlignment.center,
-                                  children: [
-                                    if (isAssistantItem)
-                                      HecwaAiMark(
-                                        size: 22,
+                          return BouncyTap(
+                            onTap: () => isAssistantItem
+                                ? context.push('/assistant')
+                                : context.go(item.$3),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 200),
+                              padding: EdgeInsets.symmetric(
+                                horizontal: extended ? 16 : 0,
+                                vertical: 13,
+                              ),
+                              decoration: BoxDecoration(
+                                color: selected
+                                    ? tokens.primarySoftTint
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: extended
+                                    ? MainAxisAlignment.start
+                                    : MainAxisAlignment.center,
+                                children: [
+                                  if (isAssistantItem)
+                                    HecwaAiMark(
+                                      size: 22,
+                                      color: selected
+                                          ? colors.primary
+                                          : tokens.textSecondary,
+                                      accentColor: colors.primary,
+                                    )
+                                  else
+                                    Icon(
+                                      item.$1,
+                                      size: 21,
+                                      color: selected
+                                          ? colors.primary
+                                          : tokens.textSecondary,
+                                    ),
+                                  if (extended) ...[
+                                    const SizedBox(width: 13),
+                                    Expanded(
+                                      child: AppText(
+                                        item.$2,
+                                        variant: AppTextVariant.labelLarge,
                                         color: selected
                                             ? colors.primary
                                             : tokens.textSecondary,
-                                        accentColor: colors.primary,
-                                      )
-                                    else
-                                      Icon(
-                                        item.$1,
-                                        size: 21,
-                                        color: selected
-                                            ? colors.primary
-                                            : tokens.textSecondary,
+                                        fontWeight: selected
+                                            ? FontWeight.w700
+                                            : FontWeight.w500,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                       ),
-                                    if (extended) ...[
-                                      const SizedBox(width: 13),
-                                      Expanded(
-                                        child: AppText(
-                                          item.$2,
-                                          variant: AppTextVariant.labelLarge,
-                                          color: selected
-                                              ? colors.primary
-                                              : tokens.textSecondary,
-                                          fontWeight: selected
-                                              ? FontWeight.w700
-                                              : FontWeight.w500,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                    ],
+                                    ),
                                   ],
-                                ),
+                                ],
                               ),
                             ),
                           );

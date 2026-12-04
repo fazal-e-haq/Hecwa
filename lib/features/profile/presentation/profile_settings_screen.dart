@@ -11,7 +11,7 @@ import '../../../core/widgets/app_widgets.dart';
 
 /// Clean Family Account & Household Hub screen.
 /// Keeps the Family Name / Avatar / Email header and circular Family Members
-/// avatar strip (tapping any member opens their dedicated MemberProfileScreen),
+/// avatar strip (select a member, then tap the selected member for details),
 /// while replacing duplicated daily cards with distinct household-level insights
 /// and account tools.
 class ProfileSettingsScreen extends ConsumerWidget {
@@ -208,7 +208,7 @@ class ProfileSettingsScreen extends ConsumerWidget {
                       child: AppDivider(),
                     ),
 
-                    // 2. Family Members Circular Strip (Add Profile first; tap member → Member Profile Screen)
+                    // 2. Family member selection and details.
                     Row(
                       children: [
                         Expanded(
@@ -219,10 +219,13 @@ class ProfileSettingsScreen extends ConsumerWidget {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        AppText(
-                          'Tap to view profile',
-                          variant: AppTextVariant.labelSmall,
-                          color: tokens.textMuted,
+                        Flexible(
+                          child: AppText(
+                            'Select, then tap for details',
+                            variant: AppTextVariant.labelSmall,
+                            color: tokens.textMuted,
+                            textAlign: TextAlign.end,
+                          ),
                         ),
                       ],
                     ),
@@ -240,7 +243,8 @@ class ProfileSettingsScreen extends ConsumerWidget {
                               message: l10n.t('add_member'),
                               child: BouncyTap(
                                 scale: 0.94,
-                                onTap: () => context.push('/profile/member/new'),
+                                onTap: () =>
+                                    context.push('/profile/member/new'),
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
@@ -291,87 +295,111 @@ class ProfileSettingsScreen extends ConsumerWidget {
                           final selected = member.id == activeProfile?.id;
                           final avatarBytes = extrasMap[member.id]
                               ?.decodeAvatarBytes();
-                          return BouncyTap(
-                            scale: 0.94,
-                            onTap: () {
+                          void activate() {
+                            if (ref.read(activeProfileProvider)?.id ==
+                                member.id) {
+                              context.push('/profile/member/${member.id}');
+                            } else {
                               ref.read(activeProfileIdProvider.notifier).state =
                                   member.id;
-                              context.push('/profile/member/${member.id}');
-                            },
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                AnimatedContainer(
-                                  duration: const Duration(milliseconds: 220),
-                                  padding: const EdgeInsets.all(3),
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: selected
-                                          ? colors.primary
-                                          : tokens.subtleBorder,
-                                      width: selected ? 2.0 : 1.0,
+                            }
+                          }
+
+                          return Semantics(
+                            button: true,
+                            selected: selected,
+                            label: '${member.name}, ${member.relation}',
+                            hint: selected
+                                ? 'Open member details'
+                                : 'Select this family member',
+                            onTap: activate,
+                            excludeSemantics: true,
+                            child: BouncyTap(
+                              scale: 0.94,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                excludeFromSemantics: true,
+                                onTap: activate,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    AnimatedContainer(
+                                      duration: const Duration(
+                                        milliseconds: 220,
+                                      ),
+                                      padding: const EdgeInsets.all(3),
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: selected
+                                              ? colors.primary
+                                              : tokens.subtleBorder,
+                                          width: selected ? 2.0 : 1.0,
+                                        ),
+                                      ),
+                                      child: CircleAvatar(
+                                        radius: 23,
+                                        backgroundColor: selected
+                                            ? colors.primary
+                                            : tokens.slotBackground,
+                                        foregroundColor: selected
+                                            ? Colors.white
+                                            : tokens.textPrimary,
+                                        backgroundImage: avatarBytes != null
+                                            ? MemoryImage(avatarBytes)
+                                            : null,
+                                        child: avatarBytes == null
+                                            ? AppText(
+                                                member.name.isNotEmpty
+                                                    ? member.name[0]
+                                                          .toUpperCase()
+                                                    : 'F',
+                                                variant:
+                                                    AppTextVariant.titleSmall,
+                                                color: selected
+                                                    ? Colors.white
+                                                    : tokens.textPrimary,
+                                                fontWeight: FontWeight.w700,
+                                              )
+                                            : null,
+                                      ),
                                     ),
-                                  ),
-                                  child: CircleAvatar(
-                                    radius: 23,
-                                    backgroundColor: selected
-                                        ? colors.primary
-                                        : tokens.slotBackground,
-                                    foregroundColor: selected
-                                        ? Colors.white
-                                        : tokens.textPrimary,
-                                    backgroundImage: avatarBytes != null
-                                        ? MemoryImage(avatarBytes)
-                                        : null,
-                                    child: avatarBytes == null
-                                        ? AppText(
-                                            member.name.isNotEmpty
-                                                ? member.name[0].toUpperCase()
-                                                : 'F',
-                                            variant: AppTextVariant.titleSmall,
-                                            color: selected
-                                                ? Colors.white
-                                                : tokens.textPrimary,
-                                            fontWeight: FontWeight.w700,
-                                          )
-                                        : null,
-                                  ),
+                                    const SizedBox(height: 5),
+                                    ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        maxWidth: 74,
+                                      ),
+                                      child: AppText(
+                                        member.name.split(' ').first,
+                                        variant: AppTextVariant.labelSmall,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        textAlign: TextAlign.center,
+                                        color: selected
+                                            ? colors.primary
+                                            : tokens.textPrimary,
+                                        fontWeight: selected
+                                            ? FontWeight.w700
+                                            : FontWeight.w600,
+                                      ),
+                                    ),
+                                    ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        maxWidth: 74,
+                                      ),
+                                      child: AppText(
+                                        member.relation,
+                                        variant: AppTextVariant.labelSmall,
+                                        fontSize: 10,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        textAlign: TextAlign.center,
+                                        color: tokens.textMuted,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(height: 5),
-                                ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth: 74,
-                                  ),
-                                  child: AppText(
-                                    member.name.split(' ').first,
-                                    variant: AppTextVariant.labelSmall,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    textAlign: TextAlign.center,
-                                    color: selected
-                                        ? colors.primary
-                                        : tokens.textPrimary,
-                                    fontWeight: selected
-                                        ? FontWeight.w700
-                                        : FontWeight.w600,
-                                  ),
-                                ),
-                                ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth: 74,
-                                  ),
-                                  child: AppText(
-                                    member.relation,
-                                    variant: AppTextVariant.labelSmall,
-                                    fontSize: 10,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    textAlign: TextAlign.center,
-                                    color: tokens.textMuted,
-                                  ),
-                                ),
-                              ],
+                              ),
                             ),
                           );
                         },
@@ -491,8 +519,7 @@ class ProfileSettingsScreen extends ConsumerWidget {
                         AppListTile(
                           leadingIcon: LucideIcons.folderHeart,
                           title: 'Sehat File & Lab History',
-                          subtitle:
-                              'View saved prescriptions, vitals charts & reports',
+                          subtitle: 'View saved prescriptions, vitals charts & reports',
                           showChevron: true,
                           padding: const EdgeInsets.symmetric(
                             horizontal: 16,
@@ -504,8 +531,7 @@ class ProfileSettingsScreen extends ConsumerWidget {
                         AppListTile(
                           leadingIcon: LucideIcons.bell,
                           title: 'Reminders & Alerts',
-                          subtitle:
-                              'Check scheduled family dose notifications',
+                          subtitle: 'Check scheduled family dose notifications',
                           showChevron: true,
                           padding: const EdgeInsets.symmetric(
                             horizontal: 16,

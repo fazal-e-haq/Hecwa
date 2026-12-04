@@ -14,14 +14,17 @@ import '../../../core/theme/hecwa_colors.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/hecwa_illustration.dart';
 import '../../home/presentation/food_guide_detail_sheet.dart';
+import '../../records/presentation/report_narration.dart';
+import '../../records/presentation/report_visual.dart';
 
 /// Screen 4 — Serene, Progressive-Disclosure Scan Result & Safety Audit.
 /// Desktop Web split-screen (>= 900px); zero nested boxes; expandable medicine details
 /// and quiet collapsed AI Agent Trace.
 class ScanResultScreen extends ConsumerStatefulWidget {
-  const ScanResultScreen({super.key, this.overrideResult});
+  const ScanResultScreen({super.key, this.overrideResult, this.reportReview});
 
   final DocumentAnalysisResult? overrideResult;
+  final ReportReview? reportReview;
 
   @override
   ConsumerState<ScanResultScreen> createState() => _ScanResultScreenState();
@@ -82,7 +85,11 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
     final result = widget.overrideResult ?? ref.watch(latestScanResultProvider);
     final l10n = ref.watch(l10nProvider);
     final activeProfile = ref.watch(activeProfileProvider);
-    final dietGuide = DietGuide.fromMap(activeProfile?.dietGuide);
+    final dietGuide = DietGuide.fromMap(
+      activeProfile?.id == result?.profileId ? activeProfile?.dietGuide : null,
+    );
+    final selectedLanguage = ref.watch(assistantLanguageProvider);
+    final review = widget.reportReview;
     final voiceState = ref.watch(voiceServiceProvider);
     final colors = context.colors;
     final tokens = context.hecwaColors;
@@ -107,7 +114,11 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
       );
     }
 
-    final voiceId = 'scan_summary_${result.scanId}';
+    final narration = ReportNarration.resolve(result, selectedLanguage);
+    final voiceId = 'scan_summary_${result.scanId}_${narration?.language.code}';
+    final summary = result.summaryLocalized.trim().isNotEmpty
+        ? result.summaryLocalized.trim()
+        : result.summaryEn.trim();
     final isSpeaking =
         voiceState.activeId == voiceId &&
         voiceState.status == VoiceStatus.playing;
@@ -153,10 +164,28 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
               child: AppText(
-                '${result.clinicOrLabName.isNotEmpty ? result.clinicOrLabName : 'Scanned Document'} · ${result.patientNameOnDoc}',
+                [
+                  if (result.clinicOrLabName.trim().isNotEmpty)
+                    result.clinicOrLabName,
+                  if (result.patientNameOnDoc.trim().isNotEmpty)
+                    result.patientNameOnDoc,
+                  if (result.clinicOrLabName.trim().isEmpty &&
+                      result.patientNameOnDoc.trim().isEmpty)
+                    'Scanned document',
+                ].join(' · '),
                 variant: AppTextVariant.bodyMedium,
               ),
             ),
+            if (review != null &&
+                result.imageBytes == null &&
+                result.imageAssetPath == null)
+              const Padding(
+                padding: EdgeInsets.only(top: 6, left: 4, right: 4),
+                child: AppText(
+                  'The original file was not retained. Keep your own copy.',
+                  variant: AppTextVariant.bodySmall,
+                ),
+              ),
           ],
         ),
       );
@@ -166,6 +195,19 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (review != null) ...[
+            AppText(
+              review.label,
+              variant: AppTextVariant.titleMedium,
+              color: review.foreground(tokens),
+            ),
+            const SizedBox(height: 5),
+            const AppText(
+              'AI-generated document review, not a diagnosis. Check the original report and speak with your clinician about any flagged or unclear result.',
+              variant: AppTextVariant.bodyMedium,
+            ),
+            const SizedBox(height: 16),
+          ],
           // 1. Clean Audio Explanation Hero Surface
           FadeSlideIn(
             child: AppCard(
@@ -184,78 +226,99 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
                               'Plain-Language Explanation',
                               variant: AppTextVariant.titleLarge,
                             ),
-                            AppText(
-                              'Language: ${result.language.toUpperCase()}',
-                              variant: AppTextVariant.labelSmall,
-                            ),
+                            if (narration != null)
+                              AppText(
+                                'Audio: ${narration.language.englishName}',
+                                variant: AppTextVariant.labelSmall,
+                              ),
                           ],
                         ),
                       ),
-                      Tooltip(
-                        message: isSpeaking ? 'Stop' : 'Listen',
-                        child: Semantics(
-                          button: true,
-                          label: isSpeaking ? 'Stop audio' : 'Listen',
-                          child: BouncyTap(
-                            scale: 0.94,
-                            onTap: isLoadingSpeech
-                                ? null
-                                : () => ref
-                                      .read(voiceServiceProvider.notifier)
-                                      .toggleSpeak(
-                                        id: voiceId,
-                                        text: result.summaryLocalized.isNotEmpty
-                                            ? result.summaryLocalized
-                                            : result.summaryEn,
-                                        languageCode: result.language,
-                                      ),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
-                              ),
-                              decoration: BoxDecoration(
-                                color: colors.primary,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (isLoadingSpeech)
-                                    const SizedBox(
-                                      width: 16,
-                                      height: 16,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
+                      if (narration != null)
+                        Tooltip(
+                          message: isSpeaking ? 'Stop' : 'Listen',
+                          child: Semantics(
+                            button: true,
+                            label: isSpeaking ? 'Stop audio' : 'Listen',
+                            child: BouncyTap(
+                              scale: 0.94,
+                              onTap: isLoadingSpeech
+                                  ? null
+                                  : () => ref
+                                        .read(voiceServiceProvider.notifier)
+                                        .toggleSpeak(
+                                          id: voiceId,
+                                          text: narration.text,
+                                          languageCode: narration.language.code,
+                                          strictLocale: true,
+                                        ),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: colors.primary,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (isLoadingSpeech)
+                                      const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    else
+                                      Icon(
+                                        isSpeaking
+                                            ? LucideIcons.square
+                                            : LucideIcons.volume2,
                                         color: Colors.white,
+                                        size: 16,
                                       ),
-                                    )
-                                  else
-                                    Icon(
-                                      isSpeaking
-                                          ? LucideIcons.square
-                                          : LucideIcons.volume2,
+                                    const SizedBox(width: 7),
+                                    AppText(
+                                      isSpeaking ? 'Stop' : 'Listen',
+                                      variant: AppTextVariant.labelMedium,
                                       color: Colors.white,
-                                      size: 16,
+                                      fontWeight: FontWeight.w700,
                                     ),
-                                  const SizedBox(width: 7),
-                                  AppText(
-                                    isSpeaking ? 'Stop' : 'Listen',
-                                    variant: AppTextVariant.labelMedium,
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
                     ],
                   ),
+                  if (narration == null ||
+                      narration.language != selectedLanguage) ...[
+                    const SizedBox(height: 10),
+                    AppText(
+                      narration == null
+                          ? 'No saved summary is available for audio playback.'
+                          : 'No saved ${selectedLanguage.englishName} summary. '
+                                'Audio uses the saved ${narration.language.englishName} version.',
+                      variant: AppTextVariant.bodySmall,
+                      color: tokens.textSecondary,
+                    ),
+                  ],
+                  if (voiceState.activeId == voiceId &&
+                      voiceState.status == VoiceStatus.error)
+                    const AppText(
+                      'This voice is unavailable right now.',
+                      variant: AppTextVariant.bodySmall,
+                    ),
                   const SizedBox(height: 14),
                   AppText(
-                    result.summaryLocalized,
+                    summary.isEmpty
+                        ? 'No readable summary was extracted. Review the document with your clinician.'
+                        : summary,
                     variant: AppTextVariant.bodyLarge,
                   ),
                   if (result.totalPotentialSavingsPkr > 0) ...[
@@ -360,12 +423,13 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
           ],
 
           // 3. Clean Safety Audit Surface (single flat tinted layer, zero nested boxes)
-          FadeSlideIn(
-            delay: const Duration(milliseconds: 90),
-            child: _CleanSafetySurface(safety: result.safety),
-          ),
-
-          const SizedBox(height: 22),
+          if (review == null || result.safety.issues.isNotEmpty) ...[
+            FadeSlideIn(
+              delay: const Duration(milliseconds: 90),
+              child: _CleanSafetySurface(safety: result.safety),
+            ),
+            const SizedBox(height: 22),
+          ],
 
           // 4. Extracted Medicines (Progressive Disclosure)
           if (result.medicines.isNotEmpty) ...[
@@ -497,11 +561,14 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
             ),
             const SizedBox(height: 12),
             ...result.labTests.map((lab) {
-              final tone = lab.status.toLowerCase().contains('high')
-                  ? ClinicalTone.danger
-                  : lab.status.toLowerCase().contains('border')
-                  ? ClinicalTone.caution
-                  : ClinicalTone.safe;
+              final tone = switch (lab.status.trim().toLowerCase()) {
+                'high-risk' => ClinicalTone.danger,
+                'normal'
+                    when lab.patientValue.trim().isNotEmpty &&
+                        lab.referenceRange.trim().isNotEmpty =>
+                  ClinicalTone.safe,
+                _ => ClinicalTone.caution,
+              };
               return Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: AppCard(
@@ -543,7 +610,7 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
           ],
 
           // 5b. Personalized Food & Fruit Recommendations updated from this report
-          if (!dietGuide.isEmpty) ...[
+          if (review == null && !dietGuide.isEmpty) ...[
             const SizedBox(height: 12),
             Row(
               children: [
@@ -670,14 +737,17 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
               ],
             ),
           ),
-
         ],
       );
     }
 
     return HecwaResponsiveLayout(
-      title: 'Scan Analysis',
+      title: review == null ? 'Scan Analysis' : 'Report Details',
+      backgroundColor: review?.background(tokens),
+      showBackButton: review == null ? null : true,
+      onBack: review == null ? null : () => Navigator.of(context).pop(),
       showNavigation: false,
+      showAiFab: false,
       padding: EdgeInsets.zero,
       bottomBar: result.draftSchedule.isEmpty
           ? null

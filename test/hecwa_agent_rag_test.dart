@@ -542,7 +542,7 @@ void main() {
         languageCode: 'en',
       );
       expect(suggestOutcome, isNotNull);
-      expect(suggestOutcome!.mutatedProfiles, isTrue);
+      expect(suggestOutcome!.mutatedProfiles, isFalse);
       expect(
         suggestOutcome.reply,
         isNot(contains('No personalized food update')),
@@ -553,6 +553,7 @@ void main() {
       );
       final addOutcome = await localRouter.tryExecute(
         rawMessage: 'add banana to my recommended food',
+        confirmChange: (_, _) async => true,
         activeProfile: refreshed,
         currentlyDark: false,
         languageCode: 'en',

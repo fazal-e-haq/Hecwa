@@ -10,6 +10,7 @@ import 'package:speech_to_text/speech_to_text.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/ai/ai_agent_router.dart';
+import '../../../core/ai/assistant_app_action.dart';
 import '../../../core/ai/assistant_models.dart';
 import '../../../core/ai/chat_history_repository.dart';
 import '../../../core/ai/local_intent_router.dart';
@@ -20,6 +21,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/hecwa_id.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/hecwa_ai_orb.dart';
+import '../../scan/presentation/scan_hub_screen.dart';
 import '../../tracker/presentation/assistant_tracker_flow.dart';
 import 'live_talk_screen.dart';
 import 'voice_waveform.dart';
@@ -55,20 +57,9 @@ final clearAssistantHistoryProvider = Provider<Future<void> Function()>((ref) {
 /// Adapts seamlessly to both Light and Dark modes using Hecwa's emerald-teal palette.
 /// Language & engine choices apply strictly to the AI Assistant (app UI remains English).
 class AssistantScreen extends ConsumerStatefulWidget {
-  const AssistantScreen({
-    super.key,
-    this.initialPrompt,
-    this.initialMessagesOverride,
-    this.autoListen = false,
-    this.speakReplies = false,
-    this.voiceSessionNonce,
-  });
+  const AssistantScreen({super.key, this.initialMessagesOverride});
 
-  final String? initialPrompt;
   final List<AssistantMessage>? initialMessagesOverride;
-  final bool autoListen;
-  final bool speakReplies;
-  final String? voiceSessionNonce;
 
   @override
   ConsumerState<AssistantScreen> createState() => _AssistantScreenState();
@@ -80,6 +71,9 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   final ScrollController _scrollCtrl = ScrollController();
   final FocusNode _focusNode = FocusNode();
   final VoiceLevels _dictationLevels = VoiceLevels();
+  final _appActions =
+      <String, ({AssistantAppAction action, String profileId})>{};
+  bool _openingAction = false;
 
   late final List<AssistantMessage> _messages =
       widget.initialMessagesOverride != null
@@ -94,7 +88,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   ChatHistoryRepository? _boundRepo;
   bool _sending = false;
   bool _isDictating = false;
-  bool _handsFreeTurn = false;
+  bool _speakDictatedReply = false;
   int _dictationRun = 0;
 
   @override
@@ -103,30 +97,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _syncHistoryBinding();
-      final seedPrompt = widget.initialPrompt;
-      if (seedPrompt != null && seedPrompt.trim().isNotEmpty) {
-        _send(seedPrompt, widget.speakReplies);
-      } else if (widget.autoListen) {
-        _toggleDictation(handsFree: true);
-      }
     });
-  }
-
-  @override
-  void didUpdateWidget(covariant AssistantScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.voiceSessionNonce != null &&
-        widget.voiceSessionNonce != oldWidget.voiceSessionNonce) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        final seedPrompt = widget.initialPrompt;
-        if (seedPrompt != null && seedPrompt.trim().isNotEmpty) {
-          _send(seedPrompt, widget.speakReplies);
-        } else if (widget.autoListen && !_isDictating) {
-          _toggleDictation(handsFree: true);
-        }
-      });
-    }
   }
 
   ChatHistoryRepository? _readHistoryRepoOrNull() {
@@ -155,6 +126,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       _messagesSub = null;
       _activeThread = null;
       _messages.clear();
+      _appActions.clear();
     }
 
     _savedThreads = repo.getLocalThreads(profile.id);
@@ -283,12 +255,12 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     });
   }
 
-  Future<void> _send([String? overrideText, bool? speakReply]) async {
-    final text = (overrideText ?? _inputCtrl.text).trim();
+  Future<void> _send() async {
+    final text = _inputCtrl.text.trim();
     if (text.isEmpty || _sending) return;
 
-    final shouldSpeak = speakReply ?? (widget.speakReplies || _handsFreeTurn);
-    _handsFreeTurn = false;
+    final shouldSpeak = _speakDictatedReply;
+    _speakDictatedReply = false;
 
     final profile = ref.read(activeProfileProvider);
     if (profile == null) return;
@@ -316,7 +288,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       timestamp: DateTime.now().millisecondsSinceEpoch,
     );
 
-    if (overrideText == null) _inputCtrl.clear();
+    _inputCtrl.clear();
     setState(() {
       _messages.add(userMsg);
       _sending = true;
@@ -332,17 +304,63 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
         ref.read(activeProfileProvider)?.id == profile.id &&
         _activeThread?.id == sentThreadId;
 
+    Future<bool> confirmChange(String title, String details) async {
+      if (!stillInOriginThread()) return false;
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(title),
+          content: Text(details),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(_appActionText(langCode, confirm: false)),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(_appActionText(langCode, confirm: true)),
+            ),
+          ],
+        ),
+      );
+      return accepted == true && stillInOriginThread();
+    }
+
+    final appCommand =
+        !isExplicitAssistantLookup(text) &&
+        !EmergencyRedFlagGate.isEmergency(text) &&
+        !HealthTopicGuard.isGreeting(text);
+    void completeLocal(AssistantMessage result, {String? voiceLanguage}) {
+      setState(() {
+        _messages.add(result);
+        _sending = false;
+      });
+      _scrollToBottom();
+      unawaited(_persistMessage(profileId: profile.id, message: result));
+      if (shouldSpeak) {
+        unawaited(
+          ref
+              .read(voiceServiceProvider.notifier)
+              .toggleSpeak(
+                id: result.id,
+                text: result.text,
+                languageCode: voiceLanguage ?? langCode,
+                preferOffline: !isOnline,
+                strictLocale: true,
+              ),
+        );
+      }
+    }
+
     try {
-      final trackerRequest =
-          isExplicitAssistantLookup(text) ||
-              EmergencyRedFlagGate.isEmergency(text)
-          ? null
-          : AssistantTrackerFlow.requestFor(
+      final trackerRequest = appCommand
+          ? AssistantTrackerFlow.requestFor(
               text,
               previousUserMessages: historySnapshot
                   .where((m) => m.isUser)
                   .map((m) => m.text),
-            );
+            )
+          : null;
       if (trackerRequest != null) {
         final saved = await AssistantTrackerFlow.open(
           context,
@@ -360,12 +378,23 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
           timestamp: DateTime.now().millisecondsSinceEpoch,
           engineMode: 'local_instant',
         );
-        setState(() {
-          _messages.add(result);
-          _sending = false;
-        });
-        _scrollToBottom();
-        unawaited(_persistMessage(profileId: profile.id, message: result));
+        completeLocal(result);
+        return;
+      }
+
+      final navigation = appCommand
+          ? AssistantAppAction.quickNavigation(text)
+          : null;
+      if (navigation != null && stillInOriginThread()) {
+        final result = AssistantMessage(
+          id: HecwaId.prefixed('nav'),
+          role: 'model',
+          text: _appActionText(langCode),
+          timestamp: DateTime.now().millisecondsSinceEpoch,
+          engineMode: 'local_instant',
+        );
+        completeLocal(result);
+        await _openAppAction(navigation, profile.id);
         return;
       }
 
@@ -373,15 +402,16 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       // Handles theme controls, family member count/list, schedules, food updates,
       // profile switches, AI language switches, dose logging, and direct vital logs.
       LocalIntentOutcome? localOutcome;
+      String? memberToSelect;
       try {
         final localRouter = ref.read(localIntentRouterProvider);
-        if (!isExplicitAssistantLookup(text) &&
-            !EmergencyRedFlagGate.isEmergency(text)) {
+        if (appCommand) {
           localOutcome = await localRouter.tryExecute(
             rawMessage: text,
             activeProfile: profile,
             currentlyDark: currentlyDark,
             languageCode: langCode,
+            confirmChange: confirmChange,
             onSetTheme: (mode) =>
                 ref.read(appSettingsProvider.notifier).setThemeMode(mode),
             onToggleTheme: () => ref
@@ -390,8 +420,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
             onSetAssistantLanguage: (lang) =>
                 ref.read(assistantLanguageOverrideProvider.notifier).state =
                     lang,
-            onSelectProfile: (id) =>
-                ref.read(activeProfileIdProvider.notifier).state = id,
+            onSelectProfile: (id) => memberToSelect = id,
           );
         }
       } catch (_) {
@@ -399,26 +428,15 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       }
 
       if (localOutcome != null) {
-        if (!mounted) return;
-        final localMsg = localOutcome.toAssistantMessage();
-        setState(() {
-          _messages.add(localMsg);
-          _sending = false;
-        });
-        _scrollToBottom();
-        unawaited(_persistMessage(profileId: profile.id, message: localMsg));
-        if (shouldSpeak) {
-          unawaited(
-            ref
-                .read(voiceServiceProvider.notifier)
-                .toggleSpeak(
-                  id: localMsg.id,
-                  text: localMsg.text,
-                  languageCode: langCode,
-                  preferOffline: true,
-                ),
-          );
+        if (!stillInOriginThread()) {
+          if (mounted) setState(() => _sending = false);
+          return;
         }
+        final localMsg = localOutcome.toAssistantMessage();
+        completeLocal(
+          localMsg,
+          voiceLanguage: ref.read(assistantLanguageProvider).code,
+        );
         if (localOutcome.mutatedVitals) {
           ref.invalidate(activeProfileVitalsProvider);
           ref.invalidate(unsyncedCountProvider);
@@ -433,9 +451,8 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
           ref.invalidate(activeProfileHealthMemoriesProvider);
           ref.invalidate(unsyncedCountProvider);
         }
-        final route = localOutcome.navigateToRoute;
-        if (route != null && mounted) {
-          context.push(route);
+        if (memberToSelect case final id?) {
+          ref.read(activeProfileIdProvider.notifier).state = id;
         }
         return;
       }
@@ -448,6 +465,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
         languageCode: langCode,
         history: historySnapshot,
         isOnline: isOnline,
+        confirmChange: confirmChange,
       );
 
       if (!stillInOriginThread()) {
@@ -456,6 +474,12 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       }
       setState(() {
         _messages.add(reply);
+        if (reply.appAction case final action?) {
+          if (_appActions.length >= 30) {
+            _appActions.remove(_appActions.keys.first);
+          }
+          _appActions[reply.id] = (action: action, profileId: profile.id);
+        }
         _sending = false;
       });
       _scrollToBottom();
@@ -470,6 +494,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                 text: reply.text,
                 languageCode: langCode,
                 preferOffline: !isOnline,
+                strictLocale: true,
               ),
         );
       }
@@ -495,7 +520,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
           AssistantMessage(
             id: HecwaId.prefixed('err'),
             role: 'model',
-            text: 'Something went wrong while reaching Hecwa AI. Please try again or check your connection.',
+            text: assistantUnavailable(langCode),
             timestamp: DateTime.now().millisecondsSinceEpoch,
           ),
         );
@@ -505,11 +530,88 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     }
   }
 
-  Future<void> _toggleDictation({bool handsFree = false}) async {
+  String _appActionText(String lang, {bool? confirm}) {
+    if (confirm == null) {
+      return switch (lang) {
+        'ur' => 'ایپ میں یہ صفحہ کھول رہی ہوں۔',
+        'ur-Latn' => 'App mein ye screen khol raha hoon.',
+        'ps' => 'دا پرده په اپ کې پرانیزم.',
+        'pa' => 'ایپ وچ ایہ سکرین کھول رہیا واں۔',
+        'sd' => 'ايپ ۾ هي اسڪرين کولي رهيو آهيان.',
+        'hi' => 'ऐप में यह स्क्रीन खोल रहा हूँ।',
+        _ => 'Opening this in Hecwa.',
+      };
+    }
+    return switch (lang) {
+      'ur' => confirm ? 'تصدیق کریں' : 'منسوخ کریں',
+      'ur-Latn' => confirm ? 'Confirm karein' : 'Cancel karein',
+      'ps' => confirm ? 'تایید' : 'لغوه',
+      'pa' => confirm ? 'پکا کرو' : 'منسوخ کرو',
+      'sd' => confirm ? 'پڪ ڪريو' : 'رد ڪريو',
+      'hi' => confirm ? 'पुष्टि करें' : 'रद्द करें',
+      _ => confirm ? 'Confirm' : 'Cancel',
+    };
+  }
+
+  String _appActionLabel(AssistantAppAction action) => switch (action.kind) {
+    AssistantAppActionKind.home => 'Open Home',
+    AssistantAppActionKind.tracker => 'Open Tracker',
+    AssistantAppActionKind.addTrackerItem => 'Review tracker item',
+    AssistantAppActionKind.reports => 'Open Reports',
+    AssistantAppActionKind.importReport => 'Scan or upload report',
+    AssistantAppActionKind.family => 'Review family profiles',
+    AssistantAppActionKind.memberDetails => 'Open member details',
+    AssistantAppActionKind.settings => 'Open Settings',
+    AssistantAppActionKind.notifications => 'Open Notifications',
+    AssistantAppActionKind.privacy => 'Open Privacy',
+  };
+
+  Future<void> _openAppAction(
+    AssistantAppAction action,
+    String profileId,
+  ) async {
+    if (!mounted || _openingAction) return;
+    final profile = ref.read(activeProfileProvider);
+    if (profile == null || profile.id != profileId) return;
+    _openingAction = true;
+    try {
+      switch (action.kind) {
+        case AssistantAppActionKind.addTrackerItem:
+          final saved = await AssistantTrackerFlow.open(
+            context,
+            profile: profile,
+            request: AssistantTrackerRequest(suggestedLabel: action.itemName),
+          );
+          if (mounted && saved) {
+            AppSnackBar.success(context, 'Added to Tracker.');
+          }
+        case AssistantAppActionKind.importReport:
+          await openReportCapture(context);
+        default:
+          // Only application-owned paths can be opened, ever.
+          final route = switch (action.kind) {
+            AssistantAppActionKind.home => '/home',
+            AssistantAppActionKind.tracker => '/tracker',
+            AssistantAppActionKind.reports => '/records',
+            AssistantAppActionKind.family => '/profile',
+            AssistantAppActionKind.memberDetails =>
+              '/profile/member/${Uri.encodeComponent(profile.id)}',
+            AssistantAppActionKind.settings => '/settings',
+            AssistantAppActionKind.notifications => '/notifications',
+            AssistantAppActionKind.privacy => '/privacy',
+            _ => null,
+          };
+          if (route != null) await context.push(route);
+      }
+    } finally {
+      _openingAction = false;
+    }
+  }
+
+  Future<void> _toggleDictation() async {
     final speech = ref.read(assistantDictationProvider);
     if (_isDictating) {
       _dictationRun++;
-      _handsFreeTurn = false;
       setState(() => _isDictating = false);
       _dictationLevels.reset();
       await speech.stop();
@@ -521,20 +623,15 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       options: [SpeechToText.androidNoBluetooth],
       onStatus: (status) {
         if (mounted &&
-            run == _dictationRun &&
+            _isDictating &&
             (status == 'done' || status == 'notListening')) {
-          final wasHandsFree = _handsFreeTurn;
-          final draft = _inputCtrl.text.trim();
           setState(() => _isDictating = false);
           _dictationLevels.reset();
-          if (wasHandsFree && draft.isNotEmpty && !_sending) {
-            unawaited(_send(null, true));
-          }
         }
       },
       onError: (_) {
-        if (mounted && run == _dictationRun) {
-          _handsFreeTurn = false;
+        if (mounted && _isDictating) {
+          _speakDictatedReply = false;
           setState(() => _isDictating = false);
           _dictationLevels.reset();
         }
@@ -550,7 +647,6 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       return;
     }
     if (!mounted || run != _dictationRun) return;
-    _handsFreeTurn = handsFree;
     setState(() => _isDictating = true);
     final aiLang = ref.read(assistantLanguageProvider);
     await speech.listen(
@@ -558,7 +654,6 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
         localeId: speechLocale(aiLang.code),
         partialResults: true,
         listenMode: ListenMode.dictation,
-        pauseFor: handsFree ? const Duration(seconds: 2) : null,
       ),
       onSoundLevelChange: (level) {
         if (run == _dictationRun) {
@@ -569,15 +664,11 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
         if (!mounted || run != _dictationRun) return;
         setState(() {
           _inputCtrl.text = res.recognizedWords;
+          _speakDictatedReply = res.recognizedWords.trim().isNotEmpty;
           _inputCtrl.selection = TextSelection.collapsed(
             offset: _inputCtrl.text.length,
           );
         });
-        if (handsFree &&
-            res.finalResult &&
-            res.recognizedWords.trim().isNotEmpty) {
-          unawaited(_send(null, true));
-        }
       },
     );
   }
@@ -723,7 +814,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                   background: tileBg,
                   onTap: () {
                     Navigator.pop(sheetCtx);
-                    context.push('/scan');
+                    unawaited(openReportCapture(context));
                   },
                 ),
               ),
@@ -741,6 +832,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     setState(() {
       _activeThread = null;
       _messages.clear();
+      _appActions.clear();
     });
   }
 
@@ -755,9 +847,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       260.0,
       320.0,
     );
-    final drawerBg = isDark
-        ? const Color(0xFF0E1412)
-        : const Color(0xFFFDFEFE);
+    final drawerBg = isDark ? const Color(0xFF0E1412) : const Color(0xFFFDFEFE);
 
     return Drawer(
       width: drawerWidth,
@@ -865,6 +955,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
           _activeThread = null;
           _savedThreads = const [];
           _messages.clear();
+          _appActions.clear();
         });
       }
     });
@@ -883,9 +974,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     final isDark = context.isDark;
     final primary = context.colors.primary;
 
-    final bgColor = isDark
-        ? const Color(0xFF070A09)
-        : const Color(0xFFF8FAF9);
+    final bgColor = isDark ? const Color(0xFF070A09) : const Color(0xFFF8FAF9);
 
     return Scaffold(
       key: _scaffoldKey,
@@ -1139,6 +1228,23 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                 ],
               ),
 
+              if (_appActions[msg.id] case final proposal?) ...[
+                const SizedBox(height: 8),
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 34),
+                  child: OutlinedButton.icon(
+                    icon: const Icon(LucideIcons.arrowUpRight, size: 16),
+                    label: Text(_appActionLabel(proposal.action)),
+                    onPressed: _sending
+                        ? null
+                        : () => _openAppAction(
+                            proposal.action,
+                            proposal.profileId,
+                          ),
+                  ),
+                ),
+              ],
+
               // Subtle saved health memory badge
               if (msg.memorySavedNotice != null) ...[
                 const SizedBox(height: 8),
@@ -1243,6 +1349,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                             text: msg.text,
                             languageCode: aiLangCode,
                             preferOffline: preferOfflineVoice,
+                            strictLocale: true,
                           ),
                     ),
                     _InlineActionButton(
@@ -2035,8 +2142,5 @@ String _trackerReviewResult(String language, bool saved) => switch (language) {
   'sd' => saved ? 'دوا ٽريڪر ۾ شامل ٿي وئي.' : 'ٽريڪر ۾ ڪا تبديلي نه ٿي.',
   'hi' =>
     saved ? 'दवा ट्रैकर में जोड़ दी गई है।' : 'ट्रैकर में कोई बदलाव नहीं हुआ।',
-  _ =>
-    saved
-        ? 'Added to your medication tracker.'
-        : 'Nothing was added to your tracker.',
+  _ => saved ? 'Added to your tracker.' : 'Nothing was added to your tracker.',
 };

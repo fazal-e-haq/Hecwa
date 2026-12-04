@@ -19,6 +19,9 @@ import '../../../core/theme/hecwa_colors.dart';
 import '../../../core/utils/hecwa_id.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/hecwa_illustration.dart';
+import '../../scan/presentation/scan_hub_screen.dart';
+import '../../scan/presentation/scan_result_screen.dart';
+import 'report_visual.dart';
 
 /// Screen 8 — Complete Airy Sehat File:
 /// - Vitals Tab: Interactive `fl_chart` trend graphs (Sugar, BP, HbA1c, Cholesterol)
@@ -33,7 +36,7 @@ class SehatFileScreen extends ConsumerStatefulWidget {
 }
 
 class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
-  int _tab = 0; // 0 = Vitals, 1 = Scans
+  int _tab = 1; // Reports first; the Vitals view remains available.
   String _selectedVitalType = 'sugar';
   final TextEditingController _scanSearchCtrl = TextEditingController();
   final ImagePicker _picker = ImagePicker();
@@ -115,10 +118,7 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
     } catch (_) {
       if (mounted) {
         setState(() => _scanningMeter = false);
-        AppSnackBar.error(
-          context,
-          'Unable to access camera or photo library.',
-        );
+        AppSnackBar.error(context, 'Unable to access camera or photo library.');
       }
     }
   }
@@ -128,8 +128,7 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
       context: context,
       builder: (ctx) => AppBottomSheet(
         title: 'Delete Saved Scan?',
-        subtitle:
-            'This permanently deletes this scan record and image from this device, Cloud Firestore, and Firebase Storage.',
+        subtitle: 'This permanently deletes this scan record and image from this device, Cloud Firestore, and Firebase Storage.',
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -162,14 +161,60 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
     }
   }
 
+  Future<void> _addReport(ReportCaptureSource source) async {
+    final result = await openReportCapture(context, source: source);
+    if (!mounted || result == null) return;
+    ref.invalidate(activeProfileScansProvider);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Report added to your scans.')),
+    );
+  }
+
+  void _openReport(
+    BuildContext cardContext,
+    ScanRecord scan,
+    ReportReview review,
+  ) {
+    final navigator = Navigator.of(cardContext, rootNavigator: true);
+    final renderObject = cardContext.findRenderObject();
+    final overlay = navigator.overlay?.context.findRenderObject();
+    final source =
+        renderObject is RenderBox &&
+            renderObject.hasSize &&
+            overlay is RenderBox
+        ? renderObject.localToGlobal(Offset.zero, ancestor: overlay) &
+              renderObject.size
+        : null;
+    navigator.push(
+      reportDetailRoute(
+        source: source,
+        color: review.background(context.hecwaColors),
+        child: ScanResultScreen(
+          key: ValueKey(scan.id),
+          overrideResult: DocumentAnalysisResult.fromScanRecord(scan),
+          reportReview: review,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = ref.watch(l10nProvider);
-    final settings = ref.watch(appSettingsProvider);
     final activeProfile = ref.watch(activeProfileProvider);
     final vitals =
         ref.watch(activeProfileVitalsProvider).valueOrNull ?? const [];
-    final scans = ref.watch(activeProfileScansProvider).valueOrNull ?? const [];
+    final scanState = ref.watch(activeProfileScansProvider);
+    final scans =
+        (scanState.valueOrNull ?? const <ScanRecord>[])
+            .where(
+              (scan) =>
+                  activeProfile != null &&
+                  scan.profileId == activeProfile.id &&
+                  !scan.imageUrl.startsWith('assets/'),
+            )
+            .toList()
+          ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     final filteredScans = _filterScans(scans);
     final colors = context.colors;
     final tokens = context.hecwaColors;
@@ -181,13 +226,12 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
     return HecwaResponsiveLayout(
       showBackButton: true,
       onBack: () => context.go('/home'),
-      title: activeProfile != null
-          ? '${activeProfile.name.split(' ').first}\'s Sehat File'
-          : l10n.t('nav_records'),
+      title: _tab == 0 ? l10n.t('nav_records') : 'Reports',
+      subtitle: activeProfile?.name,
       selectedNavIndex: null,
       scrollable: true,
       actions: [
-        if (activeProfile != null)
+        if (_tab == 0 && activeProfile != null)
           AppButton.text(
             compact: true,
             onPressed: () => _openLogVitalSheet(
@@ -212,14 +256,14 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
             child: Row(
               children: [
                 _SegmentBtn(
-                  label: 'Vitals (${vitals.length})',
-                  selected: _tab == 0,
-                  onTap: () => setState(() => _tab = 0),
-                ),
-                _SegmentBtn(
                   label: 'Scans (${scans.length})',
                   selected: _tab == 1,
                   onTap: () => setState(() => _tab = 1),
+                ),
+                _SegmentBtn(
+                  label: 'Vitals (${vitals.length})',
+                  selected: _tab == 0,
+                  onTap: () => setState(() => _tab = 0),
                 ),
               ],
             ),
@@ -413,133 +457,199 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
               }),
             ],
           ] else ...[
-            // Scans Tab: Keyword Search Bar + Chronological List + One-Tap Delete
-            AppTextField(
-              controller: _scanSearchCtrl,
-              onChanged: (_) => setState(() {}),
-              hintText: 'Search scans (sugar, CBC, Norvasc, clinic)...',
-              prefixIcon: LucideIcons.search,
-              suffixIcon: _scanSearchCtrl.text.isNotEmpty
-                  ? AppIconButton(
-                      compact: true,
-                      tooltip: 'Clear search',
-                      onPressed: () {
-                        _scanSearchCtrl.clear();
-                        setState(() {});
-                      },
-                      icon: LucideIcons.x,
-                      iconSize: 18,
-                    )
-                  : null,
-            ),
-            const SizedBox(height: 16),
-
-            if (filteredScans.isEmpty)
-              AppCard(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  children: [
-                    const HecwaIllustration(
-                      artwork: HecwaArtwork.scan,
-                      height: 144,
-                    ),
-                    const SizedBox(height: 16),
-                    AppText(
-                      scans.isEmpty
-                          ? 'Scanned prescriptions and lab reports appear here'
-                          : 'No scans match "${_scanSearchCtrl.text.trim()}"',
-                      variant: AppTextVariant.titleMedium,
-                      textAlign: TextAlign.center,
-                    ),
-                    if (scans.isEmpty) ...[
-                      const SizedBox(height: 14),
-                      AppButton.primary(
-                        onPressed: () => context.go('/scan'),
-                        label: 'Scan Document',
+            AppCard(
+              color: tokens.primarySoftTint,
+              elevated: false,
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const AppText(
+                    'Scan a report',
+                    variant: AppTextVariant.titleLarge,
+                  ),
+                  const SizedBox(height: 4),
+                  AppText(
+                    activeProfile == null
+                        ? 'Select a family member before adding a report.'
+                        : 'Photograph a report or upload an image or PDF. '
+                              'Review the AI summary against the original.',
+                    color: tokens.textSecondary,
+                    variant: AppTextVariant.bodyMedium,
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      if (!kIsWeb)
+                        AppButton.primary(
+                          compact: true,
+                          onPressed: activeProfile == null
+                              ? null
+                              : () => _addReport(ReportCaptureSource.camera),
+                          icon: LucideIcons.camera,
+                          label: 'Camera',
+                        ),
+                      AppButton.outlined(
+                        compact: true,
+                        onPressed: activeProfile == null
+                            ? null
+                            : () => _addReport(ReportCaptureSource.gallery),
+                        icon: LucideIcons.image,
+                        label: 'Gallery',
+                      ),
+                      AppButton.outlined(
+                        compact: true,
+                        onPressed: activeProfile == null
+                            ? null
+                            : () => _addReport(ReportCaptureSource.file),
+                        icon: LucideIcons.upload,
+                        label: 'Upload',
                       ),
                     ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+            const AppText('Saved scans', variant: AppTextVariant.titleLarge),
+            const SizedBox(height: 10),
+            if (scans.isNotEmpty) ...[
+              AppTextField(
+                controller: _scanSearchCtrl,
+                onChanged: (_) => setState(() {}),
+                hintText: 'Search your scans',
+                prefixIcon: LucideIcons.search,
+                suffixIcon: _scanSearchCtrl.text.isNotEmpty
+                    ? AppIconButton(
+                        compact: true,
+                        tooltip: 'Clear search',
+                        onPressed: () {
+                          _scanSearchCtrl.clear();
+                          setState(() {});
+                        },
+                        icon: LucideIcons.x,
+                        iconSize: 18,
+                      )
+                    : null,
+              ),
+              const SizedBox(height: 14),
+            ],
+            if (scanState.isLoading && scans.isEmpty)
+              const Center(child: CircularProgressIndicator())
+            else if (scanState.hasError && scans.isEmpty)
+              AppCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const AppText('Could not load your scans.'),
+                    AppButton.text(
+                      label: 'Try again',
+                      onPressed: () =>
+                          ref.invalidate(activeProfileScansProvider),
+                    ),
                   ],
+                ),
+              )
+            else if (filteredScans.isEmpty)
+              AppCard(
+                elevated: false,
+                child: AppText(
+                  scans.isEmpty
+                      ? 'Your scanned prescriptions and lab reports will appear here.'
+                      : 'No scans match your search.',
+                  variant: AppTextVariant.bodyMedium,
+                  color: tokens.textSecondary,
                 ),
               )
             else
               ...filteredScans.map((scan) {
-                final dateStr = DateFormat(
+                final date = DateFormat(
                   'd MMM yyyy',
                 ).format(DateTime.fromMillisecondsSinceEpoch(scan.createdAt));
-                final clinicName = (scan.extracted['clinicOrLabName'] ?? '')
-                    .toString();
-                final safetyLevel = (scan.safety['overallLevel'] ?? 'safe')
-                    .toString();
-                final safetyColor = safetyLevel == 'danger'
-                    ? tokens.dangerForeground
-                    : safetyLevel == 'caution'
-                    ? tokens.cautionForeground
-                    : tokens.safeForeground;
-
+                final facility = (scan.extracted['clinicOrLabName'] ?? '')
+                    .toString()
+                    .trim();
+                final title = switch (scan.type) {
+                  'lab' => 'Lab report',
+                  'prescription' => 'Prescription',
+                  'medicine_box' => 'Medicine label',
+                  _ => 'Scanned document',
+                };
+                final review = ReportReview.fromRecord(scan);
+                final color = review.foreground(tokens);
+                final summary = scan.summaryLocalized.trim().isNotEmpty
+                    ? scan.summaryLocalized.trim()
+                    : scan.summaryEn.trim();
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 12),
-                  child: AppCard(
-                    radius: 22,
-                    padding: const EdgeInsets.all(18),
-                    onTap: () {
-                      ref
-                          .read(latestScanResultProvider.notifier)
-                          .state = DocumentAnalysisResult.fromScanRecord(
-                        scan,
-                        language: settings.language.code,
-                      );
-                      context.push('/scan/result');
-                    },
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: AppText(
-                                '${scan.type.toUpperCase()} · $dateStr${clinicName.isNotEmpty ? ' · $clinicName' : ''}',
-                                variant: AppTextVariant.labelSmall,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                color: colors.primary,
-                                fontWeight: FontWeight.w700,
+                  child: Builder(
+                    builder: (cardContext) => AppCard(
+                      key: ValueKey('saved-report-${scan.id}'),
+                      radius: 22,
+                      color: review.background(tokens),
+                      elevated: false,
+                      padding: const EdgeInsets.all(16),
+                      borderColor: color.withValues(alpha: .22),
+                      onTap: () => _openReport(cardContext, scan, review),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                LucideIcons.fileText,
+                                size: 20,
+                                color: color,
                               ),
-                            ),
-                            InlineStatusDot(
-                              label: safetyLevel == 'danger'
-                                  ? 'Alert'
-                                  : safetyLevel == 'caution'
-                                  ? 'Caution'
-                                  : 'Safe',
-                              color: safetyColor,
-                            ),
-                            const SizedBox(width: 6),
-                            AppIconButton(
-                              tooltip: 'Delete Scan',
-                              compact: true,
-                              onPressed: () => _confirmDeleteScan(scan),
-                              icon: LucideIcons.trash2,
-                              iconSize: 17,
-                              color: tokens.textMuted,
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: AppText(
+                                  title,
+                                  variant: AppTextVariant.titleMedium,
+                                ),
+                              ),
+                              AppIconButton(
+                                tooltip: 'Delete Scan',
+                                compact: true,
+                                onPressed: () => _confirmDeleteScan(scan),
+                                icon: LucideIcons.trash2,
+                                iconSize: 16,
+                                color: tokens.textSecondary,
+                              ),
+                              Icon(
+                                LucideIcons.chevronRight,
+                                size: 16,
+                                color: color,
+                              ),
+                            ],
+                          ),
+                          AppText(
+                            facility.isEmpty ? date : '$facility · $date',
+                            variant: AppTextVariant.labelSmall,
+                            color: tokens.textSecondary,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (summary.isNotEmpty) ...[
+                            const SizedBox(height: 10),
+                            AppText(
+                              summary,
+                              variant: AppTextVariant.bodyMedium,
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ],
-                        ),
-                        const SizedBox(height: 6),
-                        AppText(
-                          scan.summaryLocalized.isNotEmpty
-                              ? scan.summaryLocalized
-                              : scan.summaryEn,
-                          variant: AppTextVariant.bodyLarge,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
+                          const SizedBox(height: 10),
+                          InlineStatusDot(label: review.label, color: color),
+                        ],
+                      ),
                     ),
                   ),
                 );
               }),
           ],
-
         ],
       ),
     );
@@ -695,9 +805,8 @@ class _VitalTrendChartCard extends StatelessWidget {
     final chartPoints = <VitalChartPoint>[
       for (final v in chronological)
         VitalChartPoint(
-          xLabel: DateFormat(
-            'd MMM',
-          ).format(DateTime.fromMillisecondsSinceEpoch(v.takenAt)),
+          xLabel: DateFormat('d MMM')
+              .format(DateTime.fromMillisecondsSinceEpoch(v.takenAt)),
           primaryY: v.value,
           secondaryY: vitalType == 'bp' ? v.secondaryValue : null,
         ),

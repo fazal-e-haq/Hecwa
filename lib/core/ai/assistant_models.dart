@@ -1,3 +1,5 @@
+import 'assistant_app_action.dart';
+
 import 'package:flutter/foundation.dart';
 
 import '../models/hecwa_models.dart';
@@ -449,6 +451,7 @@ class AssistantMessage {
     this.engineMode =
         'cloud_gemini', // 'cloud_gemini' | 'offline_gemma' | 'offline_sqlite'
     this.vitalLogged,
+    this.appAction,
     this.searchSources = const [],
     this.searchStatus,
     this.careNavigation,
@@ -474,6 +477,8 @@ class AssistantMessage {
   final bool offTopicDeclined;
   final String engineMode;
   final VitalLoggedSummary? vitalLogged;
+  // Ephemeral proposal scoped to the originating chat and active member.
+  final AssistantAppAction? appAction;
   final List<AssistantSource> searchSources;
   final AssistantSearchStatus? searchStatus;
   final CareNavigationData? careNavigation;
@@ -501,6 +506,7 @@ class AssistantMessage {
     offTopicDeclined: offTopicDeclined,
     engineMode: engineMode,
     vitalLogged: vitalLogged,
+    appAction: appAction,
     searchSources: searchSources,
     searchStatus: searchStatus,
     careNavigation: careNavigation,

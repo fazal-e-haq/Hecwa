@@ -38,6 +38,7 @@ class _FakeRouter extends Fake implements AiAgentRouter {
     required List<AssistantMessage> history,
     required bool isOnline,
     bool preferOffline = false,
+    Future<bool> Function(String title, String details)? confirmChange,
     String cityFallback = 'Islamabad Pakistan',
   }) async {
     callCount++;
@@ -99,111 +100,107 @@ void main() {
       expect(restored.vitalLogged?.formattedReading, '138/88 mmHg');
       expect(restored.vitalLogged?.isConcerning, isTrue);
       expect(restored.careNavigation?.specialistType, 'Cardiologist');
-      expect(restored.careNavigation?.nearbyPlaces.single.name, 'City Heart Clinic');
+      expect(
+        restored.careNavigation?.nearbyPlaces.single.name,
+        'City Heart Clinic',
+      );
     });
 
-    test(
-      'appendMessage serializes concurrent writes, streams updates, deletes, and clears',
-      () async {
-        SharedPreferences.setMockInitialValues({});
-        final prefs = await SharedPreferences.getInstance();
-        final repo = ChatHistoryRepository(
-          prefs: prefs,
-          uidOverride: 'uid_test',
-          enableCloudSync: false,
-        );
-        addTearDown(repo.dispose);
+    test('appendMessage serializes concurrent writes, streams updates, deletes, and clears', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final repo = ChatHistoryRepository(
+        prefs: prefs,
+        uidOverride: 'uid_test',
+        enableCloudSync: false,
+      );
+      addTearDown(repo.dispose);
 
-        final thread = ChatThread(
-          id: 'thread_01',
+      final thread = ChatThread(
+        id: 'thread_01',
+        profileId: 'p_ammi',
+        title: 'Ammi sugar check',
+        createdAt: 1000,
+        updatedAt: 1000,
+      );
+
+      final userMsg = const AssistantMessage(
+        id: 'u_1',
+        role: 'user',
+        text: 'Is 140 fasting sugar high?',
+        timestamp: 1001,
+      );
+      final aiMsg = const AssistantMessage(
+        id: 'm_1',
+        role: 'model',
+        text: 'Fasting sugar of 140 mg/dL is above normal target.',
+        timestamp: 1002,
+        engineMode: 'cloud_gemini',
+      );
+
+      final streamedCounts = <int>[];
+      final sub = repo.watchThreads('p_ammi').listen((threads) {
+        streamedCounts.add(threads.length);
+      });
+      addTearDown(sub.cancel);
+
+      // Fire both writes concurrently like fast Tier-1 replies do.
+      await Future.wait([
+        repo.appendMessage(
           profileId: 'p_ammi',
-          title: 'Ammi sugar check',
-          createdAt: 1000,
-          updatedAt: 1000,
-        );
+          thread: thread,
+          message: userMsg,
+        ),
+        repo.appendMessage(profileId: 'p_ammi', thread: thread, message: aiMsg),
+      ]);
 
-        final userMsg = const AssistantMessage(
-          id: 'u_1',
+      final storedThreads = repo.getLocalThreads('p_ammi');
+      expect(storedThreads, hasLength(1));
+      expect(storedThreads.single.createdAt, 1000);
+      expect(storedThreads.single.messageCount, 2);
+      expect(
+        storedThreads.single.preview,
+        contains('Fasting sugar of 140 mg/dL'),
+      );
+
+      final storedMessages = repo.getLocalMessages('p_ammi', 'thread_01');
+      expect(storedMessages.map((m) => m.id).toList(), ['u_1', 'm_1']);
+
+      // Add second newer thread and confirm descending updatedAt sort.
+      final thread2 = ChatThread(
+        id: 'thread_02',
+        profileId: 'p_ammi',
+        title: 'BP check',
+        createdAt: 2000,
+        updatedAt: 2000,
+      );
+      await repo.appendMessage(
+        profileId: 'p_ammi',
+        thread: thread2,
+        message: const AssistantMessage(
+          id: 'u_2',
           role: 'user',
-          text: 'Is 140 fasting sugar high?',
-          timestamp: 1001,
-        );
-        final aiMsg = const AssistantMessage(
-          id: 'm_1',
-          role: 'model',
-          text: 'Fasting sugar of 140 mg/dL is above normal target.',
-          timestamp: 1002,
-          engineMode: 'cloud_gemini',
-        );
+          text: 'What is normal blood pressure?',
+          timestamp: 2005,
+        ),
+      );
 
-        final streamedCounts = <int>[];
-        final sub = repo.watchThreads('p_ammi').listen((threads) {
-          streamedCounts.add(threads.length);
-        });
-        addTearDown(sub.cancel);
+      expect(repo.getLocalThreads('p_ammi').map((t) => t.id).toList(), [
+        'thread_02',
+        'thread_01',
+      ]);
 
-        // Fire both writes concurrently like fast Tier-1 replies do.
-        await Future.wait([
-          repo.appendMessage(
-            profileId: 'p_ammi',
-            thread: thread,
-            message: userMsg,
-          ),
-          repo.appendMessage(
-            profileId: 'p_ammi',
-            thread: thread,
-            message: aiMsg,
-          ),
-        ]);
+      // Delete one thread.
+      await repo.deleteThread('p_ammi', 'thread_02');
+      expect(repo.getLocalThreads('p_ammi').map((t) => t.id), ['thread_01']);
+      expect(repo.getLocalMessages('p_ammi', 'thread_02'), isEmpty);
 
-        final storedThreads = repo.getLocalThreads('p_ammi');
-        expect(storedThreads, hasLength(1));
-        expect(storedThreads.single.createdAt, 1000);
-        expect(storedThreads.single.messageCount, 2);
-        expect(
-          storedThreads.single.preview,
-          contains('Fasting sugar of 140 mg/dL'),
-        );
-
-        final storedMessages = repo.getLocalMessages('p_ammi', 'thread_01');
-        expect(storedMessages.map((m) => m.id).toList(), ['u_1', 'm_1']);
-
-        // Add second newer thread and confirm descending updatedAt sort.
-        final thread2 = ChatThread(
-          id: 'thread_02',
-          profileId: 'p_ammi',
-          title: 'BP check',
-          createdAt: 2000,
-          updatedAt: 2000,
-        );
-        await repo.appendMessage(
-          profileId: 'p_ammi',
-          thread: thread2,
-          message: const AssistantMessage(
-            id: 'u_2',
-            role: 'user',
-            text: 'What is normal blood pressure?',
-            timestamp: 2005,
-          ),
-        );
-
-        expect(
-          repo.getLocalThreads('p_ammi').map((t) => t.id).toList(),
-          ['thread_02', 'thread_01'],
-        );
-
-        // Delete one thread.
-        await repo.deleteThread('p_ammi', 'thread_02');
-        expect(repo.getLocalThreads('p_ammi').map((t) => t.id), ['thread_01']);
-        expect(repo.getLocalMessages('p_ammi', 'thread_02'), isEmpty);
-
-        // Clear all history.
-        await repo.clearAllHistory(profileIds: ['p_ammi']);
-        expect(repo.getLocalThreads('p_ammi'), isEmpty);
-        expect(repo.getLocalMessages('p_ammi', 'thread_01'), isEmpty);
-        expect(streamedCounts, contains(1));
-      },
-    );
+      // Clear all history.
+      await repo.clearAllHistory(profileIds: ['p_ammi']);
+      expect(repo.getLocalThreads('p_ammi'), isEmpty);
+      expect(repo.getLocalMessages('p_ammi', 'thread_01'), isEmpty);
+      expect(streamedCounts, contains(1));
+    });
   });
 
   group('AssistantScreen ChatGPT-style Drawer & 3-icon composer UI', () {

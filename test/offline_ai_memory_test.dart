@@ -182,6 +182,7 @@ void main() {
       // 3. Intelligent profile age update saved to SQLite & queued for sync
       final ageOut = await localRouter.tryExecute(
         rawMessage: 'My age was 55, but now I am 56.',
+        confirmChange: (_, _) async => true,
         activeProfile: userProfile,
         currentlyDark: true,
       );
@@ -200,7 +201,8 @@ void main() {
           profileId: userProfile.id,
           category: 'symptom',
           topic: 'headache',
-          summary: 'Headache reported after long screen hours; improved after rest.',
+          summary:
+              'Headache reported after long screen hours; improved after rest.',
           status: 'improved',
           recordedDate: HealthMemoryEngine.formatIsoDate(lastWeek),
           createdAt: lastWeek.millisecondsSinceEpoch,
@@ -215,7 +217,10 @@ void main() {
       );
       expect(recallOut, isNotNull);
       expect(recallOut!.reply, contains('Headache reported'));
-      expect(recallOut.reply, contains(HealthMemoryEngine.formatIsoDate(lastWeek)));
+      expect(
+        recallOut.reply,
+        contains(HealthMemoryEngine.formatIsoDate(lastWeek)),
+      );
 
       // 5. Instant offline profile identity lookup ("hello what's my name", "what is my age")
       final nameOut = await localRouter.tryExecute(
@@ -246,6 +251,7 @@ void main() {
       // Turn 1: report symptom change -> saved locally in SQLite
       final turn1 = await router.sendMessage(
         message: 'Yesterday I had a headache, but today I feel better.',
+        confirmChange: (_, _) async => true,
         profile: userProfile,
         languageCode: 'en',
         history: const [],
@@ -257,16 +263,14 @@ void main() {
       // Duplicate report on same day deduplicates rather than inserting twice
       await router.sendMessage(
         message: 'Yesterday I had a headache, but today I feel better.',
+        confirmChange: (_, _) async => true,
         profile: userProfile,
         languageCode: 'en',
         history: const [],
         isOnline: false,
       );
       final storedMems = await db.getHealthMemories(userProfile.id);
-      expect(
-        storedMems.where((m) => m.topic == 'headache').length,
-        1,
-      );
+      expect(storedMems.where((m) => m.topic == 'headache').length, 1);
 
       // Turn 2: sensitive allergy prompts user consent and does NOT auto-save!
       final turn3 = await router.sendMessage(
@@ -334,101 +338,115 @@ void main() {
       updatedAt: 1,
     );
 
-    testWidgets('AssistantScreen shows 4-item + menu, hides step trace, and supports sensitive memory consent card', (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      final prefs = await SharedPreferences.getInstance();
+    testWidgets(
+      'AssistantScreen shows 4-item + menu, hides step trace, and supports sensitive memory consent card',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            sharedPrefsProvider.overrideWithValue(prefs),
-            familyProfilesProvider.overrideWith(() => _TestProfileNotifier(profile)),
-            connectivityOnlineProvider.overrideWith((ref) => Stream.value(false)),
-          ],
-          child: MaterialApp(
-            theme: AppTheme.light(),
-            home: AssistantScreen(
-              initialMessagesOverride: [
-                AssistantMessage(
-                  id: 'm_consent',
-                  role: 'model',
-                  text: 'Please confirm if you want me to remember your Penicillin allergy.',
-                  timestamp: 1000,
-                  engineMode: 'offline_sqlite',
-                  pendingMemoryConsent: const HealthMemoryRecord(
-                    id: 'mem_pen',
-                    profileId: 'p_ui',
-                    category: 'allergy',
-                    topic: 'penicillin',
-                    summary: 'Reported allergy to Penicillin.',
-                    status: 'active',
-                    recordedDate: '2026-12-02',
-                    isSensitive: true,
-                    userConfirmed: false,
-                    createdAt: 1000,
-                    updatedAt: 1000,
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sharedPrefsProvider.overrideWithValue(prefs),
+              familyProfilesProvider.overrideWith(
+                () => _TestProfileNotifier(profile),
+              ),
+              connectivityOnlineProvider.overrideWith(
+                (ref) => Stream.value(false),
+              ),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: AssistantScreen(
+                initialMessagesOverride: [
+                  AssistantMessage(
+                    id: 'm_consent',
+                    role: 'model',
+                    text: 'Please confirm if you want me to remember your Penicillin allergy.',
+                    timestamp: 1000,
+                    engineMode: 'offline_sqlite',
+                    pendingMemoryConsent: const HealthMemoryRecord(
+                      id: 'mem_pen',
+                      profileId: 'p_ui',
+                      category: 'allergy',
+                      topic: 'penicillin',
+                      summary: 'Reported allergy to Penicillin.',
+                      status: 'active',
+                      recordedDate: '2026-12-02',
+                      isSensitive: true,
+                      userConfirmed: false,
+                      createdAt: 1000,
+                      updatedAt: 1000,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      // No step trace, no "Check my understanding", no Chat history / New chat AppBar buttons
-      expect(find.textContaining('steps'), findsNothing);
-      expect(find.text('Check my understanding'), findsNothing);
-      expect(find.byTooltip('Chat history'), findsNothing);
-      expect(find.byTooltip('New chat'), findsNothing);
+        // No step trace, no "Check my understanding", no Chat history / New chat AppBar buttons
+        expect(find.textContaining('steps'), findsNothing);
+        expect(find.text('Check my understanding'), findsNothing);
+        expect(find.byTooltip('Chat history'), findsNothing);
+        expect(find.byTooltip('New chat'), findsNothing);
 
-      // Sensitive memory consent card appears and dismisses cleanly on Ignore
-      expect(find.text('Save sensitive health memory?'), findsOneWidget);
-      await tester.tap(find.text('Ignore'));
-      await tester.pumpAndSettle();
-      expect(find.text('Save sensitive health memory?'), findsNothing);
+        // Sensitive memory consent card appears and dismisses cleanly on Ignore
+        expect(find.text('Save sensitive health memory?'), findsOneWidget);
+        await tester.tap(find.text('Ignore'));
+        await tester.pumpAndSettle();
+        expect(find.text('Save sensitive health memory?'), findsNothing);
 
-      // Tap "+" button and verify all 3 online tools appear (and Offline AI is gone)
-      await tester.tap(find.byTooltip('More tools'));
-      await tester.pumpAndSettle();
-      expect(find.text('Live Camera'), findsOneWidget);
-      expect(find.text('Live Voice'), findsOneWidget);
-      expect(find.text('Offline AI'), findsNothing);
-      expect(find.text('Scan Report'), findsOneWidget);
-    });
+        // Tap "+" button and verify all 3 online tools appear (and Offline AI is gone)
+        await tester.tap(find.byTooltip('More tools'));
+        await tester.pumpAndSettle();
+        expect(find.text('Live Camera'), findsOneWidget);
+        expect(find.text('Live Voice'), findsOneWidget);
+        expect(find.text('Offline AI'), findsNothing);
+        expect(find.text('Scan Report'), findsOneWidget);
+      },
+    );
 
-    testWidgets('LiveTalkScreen replaces top Mute Speaker & Voice Options with Filter sheet containing Language & Mute Speaker', (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      final prefs = await SharedPreferences.getInstance();
+    testWidgets(
+      'LiveTalkScreen replaces top Mute Speaker & Voice Options with Filter sheet containing Language & Mute Speaker',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            sharedPrefsProvider.overrideWithValue(prefs),
-            familyProfilesProvider.overrideWith(() => _TestProfileNotifier(profile)),
-            connectivityOnlineProvider.overrideWith((ref) => Stream.value(true)),
-          ],
-          child: MaterialApp(
-            theme: AppTheme.light(),
-            home: const LiveTalkScreen(),
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sharedPrefsProvider.overrideWithValue(prefs),
+              familyProfilesProvider.overrideWith(
+                () => _TestProfileNotifier(profile),
+              ),
+              connectivityOnlineProvider.overrideWith(
+                (ref) => Stream.value(true),
+              ),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: const LiveTalkScreen(),
+            ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      // Separate top-bar Mute Speaker & Voice options buttons are removed
-      expect(find.byTooltip('Mute speaker'), findsNothing);
-      expect(find.byTooltip('Voice options'), findsNothing);
+        // Separate top-bar Mute Speaker & Voice options buttons are removed
+        expect(find.byTooltip('Mute speaker'), findsNothing);
+        expect(find.byTooltip('Voice options'), findsNothing);
 
-      // Unified Filter button opens sheet containing Language, Mute Speaker, Captions, Engine
-      await tester.tap(find.byTooltip('Voice filters').first);
-      await tester.pumpAndSettle();
-      expect(find.text('Voice Filters & Options'), findsOneWidget);
-      expect(find.text('Starting language'), findsOneWidget);
-      expect(find.text('پنجابی'), findsOneWidget);
-      expect(find.text('سنڌي'), findsOneWidget);
-      expect(find.text('Mute Speaker'), findsOneWidget);
-      expect(find.text('Show Live Captions'), findsOneWidget);
-    });
+        // Unified Filter button opens sheet containing Language, Mute Speaker, Captions, Engine
+        await tester.tap(find.byTooltip('Voice filters').first);
+        await tester.pumpAndSettle();
+        expect(find.text('Voice Filters & Options'), findsOneWidget);
+        expect(find.text('Starting language'), findsOneWidget);
+        expect(find.text('پنجابی'), findsOneWidget);
+        expect(find.text('سنڌي'), findsOneWidget);
+        expect(find.text('Mute Speaker'), findsOneWidget);
+        expect(find.text('Show Live Captions'), findsOneWidget);
+      },
+    );
   });
 }

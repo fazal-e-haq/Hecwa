@@ -44,6 +44,7 @@ class _Chat extends Fake implements AiAgentRouter {
     required String languageCode,
     required List<AssistantMessage> history,
     required bool isOnline,
+    Future<bool> Function(String title, String details)? confirmChange,
     String cityFallback = 'Islamabad Pakistan',
   }) {
     sent.add(message);
@@ -62,7 +63,8 @@ class _Dictation extends Fake implements SpeechToText {
     if (call.memberName == #initialize) return Future.value(true);
     if (call.memberName == #listen) {
       result = call.namedArguments[#onResult] as SpeechResultListener?;
-      final options = call.namedArguments[#listenOptions] as SpeechListenOptions?;
+      final options =
+          call.namedArguments[#listenOptions] as SpeechListenOptions?;
       listenOnDeviceCalls.add(options?.onDevice ?? false);
       return Future<void>.value();
     }
@@ -76,7 +78,8 @@ class _Dictation extends Fake implements SpeechToText {
       return null;
     }
     if (call.memberName == const Symbol('statusListener=')) {
-      statusListenerFn = call.positionalArguments.first as SpeechStatusListener?;
+      statusListenerFn =
+          call.positionalArguments.first as SpeechStatusListener?;
       return null;
     }
     if (call.isSetter) return null;
@@ -99,8 +102,11 @@ class _Call extends Fake implements LiveHealthSession {
   @override
   void Function(String state)? onState;
   @override
-  Future<Map<String, Object?>> Function(String toolName, Map<String, Object?> args)?
-      onToolCall;
+  Future<Map<String, Object?>> Function(
+    String toolName,
+    Map<String, Object?> args,
+  )?
+  onToolCall;
   @override
   Future<void> start(String language, {String? patientContext}) {
     starts++;

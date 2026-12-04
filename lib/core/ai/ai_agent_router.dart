@@ -11,7 +11,9 @@ import '../services/places_service.dart';
 import '../services/tracker_and_vital_analytics.dart';
 import '../state/app_providers.dart';
 import '../utils/hecwa_id.dart';
+import 'assistant_app_action.dart';
 import 'assistant_models.dart';
+import 'assistant_reading_review.dart';
 import 'general_health_answer.dart';
 import 'health_memory_engine.dart';
 import 'scan_analysis_models.dart';
@@ -62,6 +64,7 @@ class AiAgentRouter {
     required String languageCode,
     required List<AssistantMessage> history,
     required bool isOnline,
+    Future<bool> Function(String title, String details)? confirmChange,
     String cityFallback = 'Islamabad Pakistan',
   }) async {
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -177,7 +180,12 @@ class AiAgentRouter {
     String? memorySavedNotice;
     HealthMemoryRecord? pendingMemoryConsent;
 
-    if (extraction?.ageUpdate != null) {
+    if (extraction?.ageUpdate != null &&
+        await (confirmChange?.call(
+              'Update profile age?',
+              '${profile.name} · ${extraction!.ageUpdate!.newAge}',
+            ) ??
+            Future.value(false))) {
       final prevAge = extraction!.ageUpdate!.previousAge ?? profile.age;
       final newAge = extraction.ageUpdate!.newAge;
       effectiveProfile = profile.copyWith(
@@ -203,7 +211,13 @@ class AiAgentRouter {
       memorySavedNotice = 'Updated profile age to $newAge';
     }
 
-    if (extraction != null && extraction.autoSaveMemories.isNotEmpty) {
+    if (extraction != null &&
+        extraction.autoSaveMemories.isNotEmpty &&
+        await (confirmChange?.call(
+              'Save to health memory?',
+              '${profile.name} · ${extraction.autoSaveMemories.map((m) => m.topic).join(', ')}',
+            ) ??
+            Future.value(false))) {
       for (final mem in extraction.autoSaveMemories) {
         await _syncService.saveHealthMemory(mem);
       }
@@ -311,7 +325,12 @@ class AiAgentRouter {
           final parsedVital = VitalLoggedSummary.fromMap(
             _asStringMap(data['vitalLogged']),
           );
-          if (parsedVital.value > 0) {
+          if (matchesExplicitAssistantReading(message, parsedVital) &&
+              await (confirmChange?.call(
+                    'Save this reading?',
+                    '${profile.name} · ${parsedVital.formattedReading}',
+                  ) ??
+                  Future.value(false))) {
             final record = VitalRecord(
               id: HecwaId.prefixed('vital_chat'),
               profileId: profileId, // BUG-04: snapshot, not live provider read
@@ -329,10 +348,14 @@ class AiAgentRouter {
             await _syncService.saveVital(record);
 
             final sameType = [
-              ...vitals.where((v) => v.type == record.type),
+              ...vitals.where(
+                (v) => v.type == record.type && v.unit == record.unit,
+              ),
               record,
             ];
-            final insight = VitalTrendEvaluator.evaluate(sameType);
+            final insight = record.unit != 'mmol/L'
+                ? VitalTrendEvaluator.evaluate(sameType)
+                : null;
             vitalSummary = VitalLoggedSummary(
               type: record.type,
               value: record.value,
@@ -400,12 +423,35 @@ class AiAgentRouter {
           );
         }
 
+        final appAction =
+            needsProfile &&
+                data['isEmergency'] != true &&
+                data['offTopicDeclined'] != true &&
+                data['vitalLogged'] == null
+            ? AssistantAppAction.fromModel(
+                data['appAction'],
+                currentUserMessage: message,
+              )
+            : null;
+        final safeReply = switch ((
+          resultStatus,
+          needsProfile && data['vitalLogged'] is Map,
+          appAction,
+        )) {
+          (AssistantSearchStatus.unverified, _, _) => assistantUnverifiedLookup(
+            languageCode,
+          ),
+          (_, true, _) => assistantReadingResult(
+            languageCode,
+            vitalSummary != null,
+          ),
+          (_, _, AssistantAppAction()) => assistantReviewOffer(languageCode),
+          _ => reply,
+        };
         return AssistantMessage(
           id: msgId,
           role: 'model',
-          text: resultStatus == AssistantSearchStatus.unverified
-              ? assistantUnverifiedLookup(languageCode)
-              : reply,
+          text: safeReply,
           searchSources: sources,
           searchStatus: resultStatus,
           timestamp: now,
@@ -413,6 +459,7 @@ class AiAgentRouter {
           offTopicDeclined: data['offTopicDeclined'] == true,
           engineMode: 'cloud_gemini',
           vitalLogged: vitalSummary,
+          appAction: appAction,
           careNavigation: careNav,
           trace: trace,
           memorySavedNotice: memorySavedNotice,

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isAssistantGreeting, canDraftScanReminder, catalogHints, getPublicSearchRequest, latestValidVitals, linkedSearchSources, onlineAssistantModel, validateVitalDraft, wantsLatestVitals } from "./assistantGrounding";
+import { validateAssistantAppAction, isAssistantGreeting, canDraftScanReminder, catalogHints, getPublicSearchRequest, latestValidVitals, linkedSearchSources, onlineAssistantModel, validateVitalDraft, wantsLatestVitals } from "./assistantGrounding";
 
 test("only explicit bounded public searches are eligible", () => {
   assert.deepEqual(getPublicSearchRequest("Please search for Panadol syrup in Pakistan"), { kind: "public", topic: "Panadol syrup in Pakistan" });
@@ -95,4 +95,13 @@ test("only entire greeting turns are routed away from patient context", () => {
   for (const text of ["Hi, my BP is 120/80", "Hey, look up Panadol", "سلام، سینے میں درد", "good morning reminder"]) {
     assert.equal(isAssistantGreeting(text), false, text);
   }
+});
+
+test("assistant action suggestions cannot create arbitrary routes or carry clinical parameters", () => {
+  assert.equal(validateAssistantAppAction({ kind: "deleteMember", memberId: "some-id" }), null);
+  assert.equal(validateAssistantAppAction({ kind: "https://example.invalid" }), null);
+  assert.deepEqual(validateAssistantAppAction({ kind: "addTrackerItem",
+    itemName: "Serum", dose: "Unknown", at: "09:30", profileId: "wrong-family" }),
+    {kind: "addTrackerItem", itemName: "Serum"});
+  assert.deepEqual(validateAssistantAppAction({ kind: "reports", itemName: "other" }), {kind: "reports"});
 });

@@ -1,6 +1,3 @@
-import 'dart:math' as math;
-
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -17,8 +14,10 @@ import '../../../core/theme/hecwa_colors.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/reminder_time_picker.dart';
 import '../../../core/widgets/hecwa_illustration.dart';
+import 'assistant_tracker_flow.dart';
+import 'tracker_date_wheel.dart';
 
-/// Screen 6 — Complete Medicine Tracker with 7-day interactive calendar strip,
+/// Health-item tracker with an interactive calendar strip,
 /// adherence ring & streak, Subah/Dopahar/Raat dose logging, exact Android test
 /// alarm trigger, and clean Edit / Refill Stock bottom sheets.
 class TrackerScreen extends ConsumerStatefulWidget {
@@ -30,6 +29,24 @@ class TrackerScreen extends ConsumerStatefulWidget {
 
 class _TrackerScreenState extends ConsumerState<TrackerScreen> {
   int _selectedDayOffset = 0;
+
+  Future<void> _openAddItem(FamilyProfile profile) async {
+    final saved = await AssistantTrackerFlow.open(
+      context,
+      profile: profile,
+      request: const AssistantTrackerRequest(),
+    );
+    if (!mounted ||
+        !saved ||
+        ref.read(activeProfileProvider)?.id != profile.id) {
+      return;
+    }
+    AppSnackBar.show(
+      context,
+      'Item added to Tracker.',
+      tone: AppSnackBarTone.success,
+    );
+  }
 
   Future<void> _setDoseStatus(
     ScheduledDoseSlot slot,
@@ -85,7 +102,11 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
           final tokens = ctx.hecwaColors;
           return AppBottomSheet(
             title: '${med.brand} ${med.strength}',
-            subtitle: '${med.salt} · ${med.doseCode}',
+            subtitle: [
+              med.form,
+              med.salt,
+              med.doseCode,
+            ].where((value) => value.trim().isNotEmpty).join(' · '),
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -150,9 +171,11 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
                       }),
                       BouncyTap(
                         onTap: () => setModalState(
-                          () => withFood = withFood == 'before_food'
-                              ? 'after_food'
-                              : 'before_food',
+                          () => withFood = switch (withFood) {
+                            'before_food' => 'after_food',
+                            'after_food' => 'anytime',
+                            _ => 'before_food',
+                          },
                         ),
                         child: Container(
                           padding: const EdgeInsets.symmetric(
@@ -163,42 +186,43 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
                             color: tokens.canvas,
                             borderRadius: BorderRadius.circular(999),
                           ),
-                          child: AppText(
-                            withFood == 'before_food'
-                                ? 'Before Meal'
-                                : 'After Meal',
-                            variant: AppTextVariant.labelMedium,
+                          child: AppText(switch (withFood) {
+                            'before_food' => 'Before Meal',
+                            'after_food' => 'After Meal',
+                            _ => 'No meal instruction',
+                          }, variant: AppTextVariant.labelMedium),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (trackerUsesDoseUnitStock(med.form)) ...[
+                    const SizedBox(height: 18),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const AppText(
+                                'Remaining Stock',
+                                variant: AppTextVariant.labelLarge,
+                              ),
+                              AppText(
+                                '$stock units remaining',
+                                variant: AppTextVariant.bodyMedium,
+                              ),
+                            ],
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const AppText(
-                              'Remaining Stock',
-                              variant: AppTextVariant.labelLarge,
-                            ),
-                            AppText(
-                              '$stock units remaining',
-                              variant: AppTextVariant.bodyMedium,
-                            ),
-                          ],
+                        AppButton.outlined(
+                          compact: true,
+                          onPressed: () => setModalState(() => stock += 30),
+                          icon: LucideIcons.plus,
+                          label: 'Refill +30',
                         ),
-                      ),
-                      AppButton.outlined(
-                        compact: true,
-                        onPressed: () => setModalState(() => stock += 30),
-                        icon: LucideIcons.plus,
-                        label: 'Refill +30',
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 22),
                   AppButton.primary(
                     expand: true,
@@ -232,7 +256,7 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
                       ref.invalidate(totalEstimatedPkrSavingsProvider);
                       if (ctx.mounted) Navigator.pop(ctx);
                     },
-                    label: 'Remove Medication',
+                    label: 'Remove Item',
                   ),
                 ],
               ),
@@ -248,8 +272,18 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
     ScheduledDoseSlot slot,
     DateTime selectedDate,
     ColorScheme colors,
-    HecwaColors tokens,
-  ) {
+    HecwaColors tokens, {
+    required bool canLogDose,
+  }) {
+    final form = slot.medication.form.trim();
+    final instruction = slot.medication.withFood == 'anytime'
+        ? ''
+        : slot.medication.withFood.replaceAll('_', ' ');
+    final detail = [
+      if (slot.isSkipped) 'Skipped',
+      if (form.isNotEmpty) form,
+      if (instruction.isNotEmpty) instruction,
+    ].join(' · ');
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
       child: Row(
@@ -285,9 +319,7 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
                 ),
                 const SizedBox(height: 2),
                 AppText(
-                  slot.isSkipped
-                      ? 'Skipped · ${slot.medication.salt}'
-                      : '${slot.medication.salt} · ${slot.medication.withFood.replaceAll('_', ' ')}',
+                  detail,
                   variant: AppTextVariant.bodySmall,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -298,41 +330,45 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
               ],
             ),
           ),
-          const SizedBox(width: 4),
-          AppIconButton(
-            tooltip: slot.isSkipped ? 'Mark Pending' : 'Skip',
-            compact: true,
-            onPressed: () => _setDoseStatus(
-              slot,
-              selectedDate,
-              slot.isSkipped ? 'pending' : 'skipped',
-            ),
-            icon: LucideIcons.x,
-            iconSize: 16,
-            color: slot.isSkipped ? tokens.cautionForeground : tokens.textMuted,
-          ),
-          BouncyTap(
-            scale: 0.88,
-            onTap: () => _setDoseStatus(
-              slot,
-              selectedDate,
-              slot.isTaken ? 'pending' : 'taken',
-            ),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                color: slot.isTaken ? colors.primary : tokens.slotBackground,
-                shape: BoxShape.circle,
+          if (canLogDose) ...[
+            const SizedBox(width: 4),
+            AppIconButton(
+              tooltip: slot.isSkipped ? 'Mark Pending' : 'Skip',
+              compact: true,
+              onPressed: () => _setDoseStatus(
+                slot,
+                selectedDate,
+                slot.isSkipped ? 'pending' : 'skipped',
               ),
-              child: Icon(
-                LucideIcons.check,
-                size: 17,
-                color: slot.isTaken ? Colors.white : tokens.textMuted,
+              icon: LucideIcons.x,
+              iconSize: 16,
+              color: slot.isSkipped
+                  ? tokens.cautionForeground
+                  : tokens.textMuted,
+            ),
+            BouncyTap(
+              scale: 0.88,
+              onTap: () => _setDoseStatus(
+                slot,
+                selectedDate,
+                slot.isTaken ? 'pending' : 'taken',
+              ),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: slot.isTaken ? colors.primary : tokens.slotBackground,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  LucideIcons.check,
+                  size: 17,
+                  color: slot.isTaken ? Colors.white : tokens.textMuted,
+                ),
               ),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -363,7 +399,9 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
                 shape: BoxShape.circle,
               ),
               child: Icon(
-                LucideIcons.pill,
+                med.form.trim().toLowerCase() == 'serum'
+                    ? LucideIcons.droplet
+                    : LucideIcons.pill,
                 size: 18,
                 color: med.active ? colors.primary : tokens.textMuted,
               ),
@@ -382,25 +420,31 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
                   ),
                   const SizedBox(height: 2),
                   AppText(
-                    '${med.salt} · ${med.times.map(formatDoseTime).join(', ')}',
+                    [
+                      if (med.form.trim().isNotEmpty) med.form,
+                      if (med.salt.trim().isNotEmpty) med.salt,
+                      if (med.times.isNotEmpty)
+                        med.times.map(formatDoseTime).join(', '),
+                    ].join(' · '),
                     variant: AppTextVariant.bodySmall,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     color: tokens.textSecondary,
                   ),
                   const SizedBox(height: 3),
-                  AppText(
-                    lowStock
-                        ? 'Refill soon · ${med.stock} left'
-                        : '${med.stock} units left${med.estimatedPkrSavings > 0 ? ' · Save Rs. ${med.estimatedPkrSavings}' : ''}',
-                    variant: AppTextVariant.labelSmall,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    color: lowStock
-                        ? tokens.cautionForeground
-                        : tokens.safeForeground,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  if (trackerUsesDoseUnitStock(med.form))
+                    AppText(
+                      lowStock
+                          ? 'Refill soon · ${med.stock} left'
+                          : '${med.stock} units left${med.estimatedPkrSavings > 0 ? ' · Save Rs. ${med.estimatedPkrSavings}' : ''}',
+                      variant: AppTextVariant.labelSmall,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      color: lowStock
+                          ? tokens.cautionForeground
+                          : tokens.safeForeground,
+                      fontWeight: FontWeight.w600,
+                    ),
                 ],
               ),
             ),
@@ -435,7 +479,7 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
     final colors = context.colors;
     final tokens = context.hecwaColors;
     final today = DateTime.now();
-    final selectedDate = today.add(Duration(days: _selectedDayOffset));
+    final selectedDate = trackerDateAt(today, _selectedDayOffset);
 
     return HecwaResponsiveLayout(
       title: activeProfile != null
@@ -444,6 +488,14 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
       selectedNavIndex: 1,
       scrollable: medsAsync.hasValue,
       actions: [
+        if (activeProfile != null &&
+            (medsAsync.valueOrNull?.isNotEmpty ?? false))
+          AppIconButton(
+            tooltip: 'Add item',
+            onPressed: () => _openAddItem(activeProfile),
+            icon: LucideIcons.plus,
+            color: colors.primary,
+          ),
         if (ref.watch(notificationServiceProvider).isSupportedPlatform &&
             (medsAsync.valueOrNull?.any((m) => m.active) ?? false))
           AppIconButton(
@@ -466,11 +518,16 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
             referenceDate: today,
           );
           final selectedSlots = TrackerAnalytics.buildSlotsForDate(
-            medications: meds,
+            medications: meds
+                .where((item) => trackerItemScheduledOn(item, selectedDate))
+                .toList(growable: false),
             logs: logs,
             date: selectedDate,
           );
           final takenOnSelected = selectedSlots.where((s) => s.isTaken).length;
+          final lowStockCount = summary.lowStockMeds
+              .where((item) => trackerUsesDoseUnitStock(item.form))
+              .length;
 
           return Center(
             child: ConstrainedBox(
@@ -484,7 +541,7 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
                   Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 520),
-                      child: _DateWheel3DPicker(
+                      child: TrackerDateWheel(
                         today: today,
                         selectedOffset: _selectedDayOffset,
                         onOffsetChanged: (offset) {
@@ -509,21 +566,34 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
                           ),
                           const SizedBox(height: 16),
                           const AppText(
-                            'No medications scheduled yet',
+                            'Nothing scheduled yet',
                             variant: AppTextVariant.titleLarge,
                             textAlign: TextAlign.center,
                           ),
                           const SizedBox(height: 6),
                           const AppText(
-                            'Scan a prescription to review and confirm Subah, Dopahar & Raat reminders.',
+                            'Add a medicine, serum, or other care item, or scan a prescription.',
                             variant: AppTextVariant.bodyMedium,
                             textAlign: TextAlign.center,
                           ),
                           const SizedBox(height: 18),
-                          AppButton.primary(
-                            onPressed: () => context.go('/scan'),
-                            icon: LucideIcons.scanLine,
-                            label: 'Scan report',
+                          Wrap(
+                            alignment: WrapAlignment.center,
+                            spacing: 10,
+                            runSpacing: 8,
+                            children: [
+                              if (activeProfile != null)
+                                AppButton.primary(
+                                  onPressed: () => _openAddItem(activeProfile),
+                                  icon: LucideIcons.plus,
+                                  label: 'Add item',
+                                ),
+                              AppButton.outlined(
+                                onPressed: () => context.go('/scan'),
+                                icon: LucideIcons.scanLine,
+                                label: 'Scan report',
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -581,10 +651,9 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
                                           : 'Start streak today',
                                       color: colors.primary,
                                     ),
-                                    if (summary.lowStockMeds.isNotEmpty)
+                                    if (lowStockCount > 0)
                                       InlineStatusDot(
-                                        label:
-                                            '${summary.lowStockMeds.length} refill soon',
+                                        label: '$lowStockCount refill soon',
                                         color: tokens.cautionForeground,
                                       ),
                                   ],
@@ -612,7 +681,7 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
                                     _selectedDayOffset == 0
                                         ? 'Today\'s Timeline'
                                         : DateFormat('EEEE, d MMM')
-                                            .format(selectedDate),
+                                              .format(selectedDate),
                                     variant: AppTextVariant.titleMedium,
                                     fontWeight: FontWeight.w700,
                                   ),
@@ -629,7 +698,7 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
                               const AppCard(
                                 radius: 22,
                                 child: AppText(
-                                  'All schedules are currently paused. Turn on a medicine to resume alarms.',
+                                  'No reminders are scheduled for this day.',
                                   variant: AppTextVariant.bodyMedium,
                                 ),
                               )
@@ -639,7 +708,11 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
                                 padding: EdgeInsets.zero,
                                 child: Column(
                                   children: [
-                                    for (var i = 0; i < selectedSlots.length; i++) ...[
+                                    for (
+                                      var i = 0;
+                                      i < selectedSlots.length;
+                                      i++
+                                    ) ...[
                                       if (i > 0)
                                         const AppDivider(
                                           indent: 16,
@@ -651,6 +724,7 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
                                         selectedDate,
                                         colors,
                                         tokens,
+                                        canLogDose: _selectedDayOffset <= 0,
                                       ),
                                     ],
                                   ],
@@ -663,7 +737,7 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             AppText(
-                              'Active Medicines (${meds.length})',
+                              'Tracked items (${meds.length})',
                               variant: AppTextVariant.titleMedium,
                               fontWeight: FontWeight.w700,
                             ),
@@ -720,318 +794,6 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
           );
         },
       ),
-    );
-  }
-}
-
-/// 3D horizontal scroll-wheel date strip.
-/// Today's / selected date card sits larger and elevated in the center while
-/// neighboring dates curve back in 3D perspective like a tactile wheel.
-class _DateWheel3DPicker extends StatefulWidget {
-  const _DateWheel3DPicker({
-    required this.today,
-    required this.selectedOffset,
-    required this.onOffsetChanged,
-  });
-
-  final DateTime today;
-  final int selectedOffset;
-  final ValueChanged<int> onOffsetChanged;
-
-  @override
-  State<_DateWheel3DPicker> createState() => _DateWheel3DPickerState();
-}
-
-class _DateWheel3DPickerState extends State<_DateWheel3DPicker> {
-  static const int _daysEachSide = 14;
-  static const int _totalDays = _daysEachSide * 2 + 1;
-  static const int _todayPage = _daysEachSide;
-
-  PageController? _controller;
-  double _viewportFraction = 0.24;
-  double _currentPage = _todayPage.toDouble();
-
-  PageController _ensureController(double fraction) {
-    final rounded = (fraction * 100).round() / 100.0;
-    if (_controller != null && (rounded - _viewportFraction).abs() < 0.02) {
-      return _controller!;
-    }
-    final old = _controller;
-    final targetPage = (_todayPage + widget.selectedOffset).clamp(
-      0,
-      _totalDays - 1,
-    );
-    _viewportFraction = rounded;
-    _currentPage = targetPage.toDouble();
-    final created = PageController(
-      initialPage: targetPage,
-      viewportFraction: _viewportFraction,
-    );
-    created.addListener(_onWheelScroll);
-    _controller = created;
-    if (old != null) {
-      old.removeListener(_onWheelScroll);
-      WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
-    }
-    return created;
-  }
-
-  void _onWheelScroll() {
-    final ctrl = _controller;
-    if (ctrl == null || !ctrl.hasClients) return;
-    final next = ctrl.page ?? _currentPage;
-    if ((next - _currentPage).abs() > 0.002) {
-      setState(() => _currentPage = next);
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller?.removeListener(_onWheelScroll);
-    _controller?.dispose();
-    super.dispose();
-  }
-
-  void _jumpToPage(int pageIndex) {
-    final ctrl = _controller;
-    if (ctrl == null || !ctrl.hasClients) return;
-    final reducedMotion = MediaQuery.disableAnimationsOf(context);
-    if (reducedMotion) {
-      ctrl.jumpToPage(pageIndex);
-    } else {
-      ctrl.animateToPage(
-        pageIndex,
-        duration: const Duration(milliseconds: 280),
-        curve: Curves.easeOutCubic,
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.hecwaColors;
-    final colors = context.colors;
-    final isDark = context.isDark;
-    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
-    final selectedDate = widget.today.add(
-      Duration(days: widget.selectedOffset),
-    );
-    final wheelHeight = textScale > 1.12 ? 124.0 : 108.0;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // Month header + quick "Today" return chip when scrolled away
-        Row(
-          children: [
-            Expanded(
-              child: AppText(
-                DateFormat('MMMM yyyy').format(selectedDate),
-                variant: AppTextVariant.titleSmall,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                color: tokens.textSecondary,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            if (widget.selectedOffset != 0)
-              BouncyTap(
-                scale: 0.94,
-                onTap: () => _jumpToPage(_todayPage),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 11,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.primarySoftTint,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        LucideIcons.rotateCcw,
-                        size: 12,
-                        color: colors.primary,
-                      ),
-                      const SizedBox(width: 5),
-                      AppText(
-                        'Today',
-                        variant: AppTextVariant.labelSmall,
-                        color: colors.primary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
-
-        // 3D Cylindrical Horizontal Scroll Wheel
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final width = constraints.maxWidth.isFinite
-                ? constraints.maxWidth
-                : 360.0;
-            final desiredCardWidth = textScale > 1.12 ? 84.0 : 76.0;
-            final fraction = (desiredCardWidth / width).clamp(0.15, 0.27);
-            final controller = _ensureController(fraction);
-
-            return RepaintBoundary(
-              child: SizedBox(
-                height: wheelHeight,
-                child: PageView.builder(
-                  controller: controller,
-                  itemCount: _totalDays,
-                  physics: const BouncingScrollPhysics(),
-                  onPageChanged: (pageIdx) {
-                    HapticFeedback.selectionClick();
-                    widget.onOffsetChanged(pageIdx - _todayPage);
-                  },
-                  itemBuilder: (context, pageIdx) {
-                    final offset = pageIdx - _todayPage;
-                    final date = widget.today.add(Duration(days: offset));
-                    final isToday = offset == 0;
-                    final delta = (_currentPage - pageIdx).clamp(-3.0, 3.0);
-                    final absDelta = delta.abs();
-                    final centerFocus = (1.0 - absDelta).clamp(0.0, 1.0);
-
-                    // 3D wheel geometry: center card is significantly larger & flat,
-                    // side cards scale down and rotate smoothly along a horizontal cylinder.
-                    final scale = (0.72 + centerFocus * 0.32).clamp(0.68, 1.04);
-                    final tiltY = (delta * 0.44).clamp(-0.95, 0.95);
-                    final dropY = math.min(absDelta * absDelta * 4.2, 18.0);
-                    final opacity = (1.0 - absDelta * 0.22).clamp(0.38, 1.0);
-                    final isSelected = absDelta < 0.45;
-
-                    return GestureDetector(
-                      onTap: () => _jumpToPage(pageIdx),
-                      child: Center(
-                        child: Opacity(
-                          opacity: opacity,
-                          child: Transform.translate(
-                            offset: Offset(0, dropY),
-                            child: Transform(
-                              alignment: Alignment.center,
-                              transform: Matrix4.identity()
-                                ..setEntry(3, 2, 0.0022)
-                                ..rotateY(tiltY)
-                                ..scaleByDouble(scale, scale, 1.0, 1.0),
-                              child: Container(
-                                width: desiredCardWidth - 6,
-                                height: wheelHeight - 16,
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(22),
-                                  gradient: isSelected
-                                      ? LinearGradient(
-                                          begin: Alignment.topLeft,
-                                          end: Alignment.bottomRight,
-                                          colors: [
-                                            colors.primary,
-                                            tokens.primaryGradientEnd,
-                                          ],
-                                        )
-                                      : null,
-                                  color: isSelected
-                                      ? null
-                                      : tokens.surfaceElevated,
-                                  border: Border.all(
-                                    color: isSelected
-                                        ? Colors.white.withValues(alpha: 0.35)
-                                        : (isToday
-                                              ? colors.primary.withValues(
-                                                  alpha: 0.45,
-                                                )
-                                              : tokens.subtleBorder),
-                                    width: isSelected || isToday ? 1.4 : 1.0,
-                                  ),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: isSelected
-                                          ? colors.primary.withValues(
-                                              alpha: isDark ? 0.42 : 0.32,
-                                            )
-                                          : tokens.shadowAmbient,
-                                      blurRadius: isSelected ? 18 : 10,
-                                      offset: Offset(0, isSelected ? 8 : 4),
-                                    ),
-                                  ],
-                                ),
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 8,
-                                    ),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: [
-                                        AppText(
-                                          DateFormat('E')
-                                              .format(date)
-                                              .substring(0, 3),
-                                          variant: AppTextVariant.labelSmall,
-                                          color: isSelected
-                                              ? Colors.white.withValues(
-                                                  alpha: 0.88,
-                                                )
-                                              : tokens.textMuted,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                        const SizedBox(height: 4),
-                                        AppText(
-                                          '${date.day}',
-                                          variant: isSelected
-                                              ? AppTextVariant.titleLarge
-                                              : AppTextVariant.titleMedium,
-                                          color: isSelected
-                                              ? Colors.white
-                                              : tokens.textPrimary,
-                                          fontWeight: FontWeight.w800,
-                                          height: 1.05,
-                                        ),
-                                        const SizedBox(height: 5),
-                                        Container(
-                                          width: isToday ? 16 : 5,
-                                          height: 4,
-                                          decoration: BoxDecoration(
-                                            color: isToday
-                                                ? (isSelected
-                                                      ? Colors.white
-                                                      : colors.primary)
-                                                : (isSelected
-                                                      ? Colors.white.withValues(
-                                                          alpha: 0.55,
-                                                        )
-                                                      : Colors.transparent),
-                                            borderRadius: BorderRadius.circular(
-                                              999,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            );
-          },
-        ),
-      ],
     );
   }
 }

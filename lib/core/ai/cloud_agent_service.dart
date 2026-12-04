@@ -61,6 +61,7 @@ class CloudAgentService {
     required String languageCode,
     String documentHint = 'auto',
     String? imageAssetPath,
+    bool saveRelatedRecords = true,
   }) async {
     final scanId = HecwaId.prefixed('scan', 10);
     final activeMeds = await _localDb.getMedications(profile.id);
@@ -129,6 +130,7 @@ class CloudAgentService {
       extracted: {
         'clinicOrLabName': result.clinicOrLabName,
         'patientNameOnDoc': result.patientNameOnDoc,
+        'summaryLanguage': result.language,
         'medicines': result.medicines.map((e) => e.toMap()).toList(),
         'labTests': result.labTests.map((e) => e.toMap()).toList(),
         'unclearItems': result.unclearItems.map((e) => e.toMap()).toList(),
@@ -162,7 +164,7 @@ class CloudAgentService {
     }
 
     // Extract & store numeric vitals from lab report scans into Sehat File.
-    if (result.labTests.isNotEmpty) {
+    if (saveRelatedRecords && result.labTests.isNotEmpty) {
       await _persistVitalsFromLabScan(
         result: result,
         profileId: profile.id,
@@ -173,15 +175,17 @@ class CloudAgentService {
 
     // Automatically refresh & store personalized food/fruit guide using the
     // freshly stored scan, vitals, active medications, and profile history.
-    try {
-      await refreshDietGuide(
-        profile: profile,
-        languageCode: languageCode,
-        latestScan: result,
-        isOnline: true,
-      );
-    } catch (e) {
-      debugPrint('Post-scan diet guide refresh skipped: $e');
+    if (saveRelatedRecords) {
+      try {
+        await refreshDietGuide(
+          profile: profile,
+          languageCode: languageCode,
+          latestScan: result,
+          isOnline: true,
+        );
+      } catch (_) {
+        debugPrint('Post-scan diet guide refresh skipped.');
+      }
     }
 
     return result;
