@@ -60,3 +60,27 @@ native speakers. Include:
 Keep Flash unless the candidate improves difficult cases without introducing a
 critical medication error, dropping a guard, or worsening the app's voice latency
 beyond the agreed budget. Test model and product behavior separately.
+
+## Response guidance and evaluation
+
+The model weights are unchanged. The chat prompt uses a few synthetic examples
+to demonstrate voice-friendly tone, what to do with an unclear label or incomplete
+reading, and how to avoid claiming an action occurred. Public lookup uses the
+same tone/uncertainty guidance but never receives example answers or user history.
+See [Google Cloud's prompt examples](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/prompts/few-shot-examples)
+and [WHO's guidance on multimodal models for health](https://www.who.int/publications/i/item/9789240084759).
+
+Run `node eval/run-assistant-eval.mjs --check-fixtures` from `functions` to validate
+the synthetic evaluation set without contacting Gemini. To replay against a
+configured local Functions emulator, set `HECWA_EVAL_URL` to the emulator's callable
+URL and `HECWA_EVAL_AUTH_TOKEN` to a dedicated test account ID token, then run
+`node eval/run-assistant-eval.mjs`. Use synthetic data, test Firebase resources,
+and staging Vertex credentials. Never commit the token. The runner prints wire
+checks and response text for human review; it does not score medical accuracy.
+
+Run the same inputs on the baseline and candidate. A reviewer should check each
+case for directness, warmth, script, correct handling of uncertainty, and
+support for any claims. Treat invented doses, fabricated source or action claims,
+and saving an incomplete vital as release blockers. Have fluent speakers review
+localized outputs, and verify medical claims with a qualified reviewer before
+release. Text replay cannot verify speech, subtitles, or live camera behavior.
