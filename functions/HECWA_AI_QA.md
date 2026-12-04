@@ -98,3 +98,21 @@ support for any claims. Treat invented doses, fabricated source or action claims
 and saving an incomplete vital as release blockers. Have fluent speakers review
 localized outputs, and verify medical claims with a qualified reviewer before
 release. Text replay cannot verify speech, subtitles, or live camera behavior.
+
+## Android online smoke test before release
+
+- Verify the Firebase Android app is registered for App Check. Play-signed
+  release builds use Play Integrity; test with the intended signing certificate
+  and distribution channel. Flutter debug builds use the debug provider.
+  Register its per-device token in the Firebase console only; never include
+  a token in Git, an APK build flag, or a chat message.
+- Test a short English and Urdu greeting with an authenticated test user.
+  Confirm a generated reply with no patient context. If the callable is
+  unavailable, Firebase AI Logic can retry this as a current-turn-only answer.
+  An explicit search or record action must not retry via this limited model.
+- Check `Cloud Sehat Assistant failed:` and `General health AI unavailable:`
+  in local logs. These log error categories only. Inspect App Check metrics
+  and linked billing separately; a Firebase Functions error alone is not
+  proof of an expired credit or an App Check rejection.
+- Confirm Places cards show source and never invent ratings. With no verified
+  listing, confirm the Maps link still opens. Test Live Talk separately.

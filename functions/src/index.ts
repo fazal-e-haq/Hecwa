@@ -11,7 +11,7 @@ import {
   resolveCatalogEntry,
   type MedInput,
 } from "./clinicalEngine";
-import { getPublicSearchRequest, linkedSearchSources, latestValidVitals, validateVitalDraft, catalogHints, onlineAssistantModel, wantsLatestVitals, canDraftScanReminder } from "./assistantGrounding";
+import { isAssistantGreeting, getPublicSearchRequest, linkedSearchSources, latestValidVitals, validateVitalDraft, catalogHints, onlineAssistantModel, wantsLatestVitals, canDraftScanReminder } from "./assistantGrounding";
 import { findPakistanCareListings } from "./pakistanCareDirectory";
 import { assistantRouteNotice, chatResponseGuide, publicLookupResponseGuide } from "./assistantResponseGuide";
 import { pcmToWavBuffer } from "./wavHelper";
@@ -1487,6 +1487,33 @@ ${publicLookupResponseGuide()}`,
         offTopicDeclined: false, vitalLogged: null, careNavigation: null, sources: [], searchStatus: "unverified" };
     }
 
+    if (isAssistantGreeting(userMsg)) {
+      // Keep even a caller-supplied profile and history out of this route.
+      // A brief greeting must not depend on Firestore, search or action tools.
+      try {
+        const greeting = await ai.models.generateContent({
+          model: GEMINI_AGENT_MODEL,
+          contents: userMsg,
+          config: {
+            systemInstruction: `You are Hecwa, a family health assistant in Pakistan. Reply naturally in ${languageName(requestedLanguage)} in one short sentence. Do not mention or claim access to health records.`,
+            maxOutputTokens: 128,
+            temperature: 0.3,
+            httpOptions: { timeout: 6500 },
+          },
+        });
+        if (greeting.text?.trim()) {
+          return {
+            reply: greeting.text.trim(), isEmergency: false, offTopicDeclined: false,
+            vitalLogged: null, careNavigation: null, sources: [],
+          };
+        }
+      } catch {
+        // Do not log provider messages which may contain user input.
+        console.warn("Hecwa online greeting generation unavailable.");
+      }
+      throw new HttpsError("unavailable", "Online greeting unavailable.");
+    }
+
     const profileId = body.profileId || "profile_ammi";
     if (typeof profileId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(profileId)) {
       throw new HttpsError("invalid-argument", "Invalid family member ID.");
@@ -1523,7 +1550,7 @@ The bundled catalog is an unverified lookup hint, not proof of registration, ava
 
 Return only a JSON object:
 {"reply":"plain-language answer","offTopicDeclined":false,"vitalLogged":null,"careNavigation":null}
-When a complete new vital is explicitly reported, vitalLogged may be {"type":"bp|sugar|hba1c|cholesterol","value":number,"secondaryValue":number|null,"unit":"string"}. For care navigation, careNavigation may be {"specialistType":"string","discussionLabs":[],"nearbyQuery":"string","doctorHandoverEn":"string"}. Do not fill missing information.`;
+Only the app can report a successful write after it saves a validated draft; the reply must not say a vital was saved or updated. When a complete new vital is explicitly reported, vitalLogged may be {"type":"bp|sugar|hba1c|cholesterol","value":number,"secondaryValue":number|null,"unit":"string"}. For care navigation, careNavigation may be {"specialistType":"string","discussionLabs":[],"nearbyQuery":"string","doctorHandoverEn":"string"}. Do not fill missing information.`;
     const safeHistory = (Array.isArray(body.history) ? body.history : [])
       .filter(
         (item): item is { role: "user" | "model"; text: string } =>

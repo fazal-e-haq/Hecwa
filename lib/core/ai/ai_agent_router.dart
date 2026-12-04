@@ -419,7 +419,10 @@ class AiAgentRouter {
           pendingMemoryConsent: pendingMemoryConsent,
         );
       } catch (error) {
-        debugPrint('Cloud Sehat Assistant failed: ${error.runtimeType}');
+        final code = error is FirebaseFunctionsException
+            ? error.code
+            : error.runtimeType.toString();
+        debugPrint('Cloud Sehat Assistant failed: $code');
         if (!receivedAnswer &&
             !isPublicLookup &&
             _canRetryWithGeneralAnswer(error) &&
@@ -451,7 +454,7 @@ class AiAgentRouter {
             }
           } catch (fallbackError) {
             debugPrint(
-              'General health AI unavailable: ${fallbackError.runtimeType}',
+              'General health AI unavailable: ${generalHealthFailureCode(fallbackError)}',
             );
           }
         }

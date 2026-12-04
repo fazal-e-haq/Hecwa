@@ -25,6 +25,12 @@ export function catalogHints(message: string, catalog: readonly CatalogProduct[]
   return longest.slice(0, 5).map(({ brand, salt, strength, form }) => ({ brand, salt, strength, form }));
 }
 
+/** A greeting is a whole turn, never a prefix of a medical question. */
+export function isAssistantGreeting(message: string): boolean {
+  const normalized = message.normalize("NFKC").trim();
+  return /^(?:hi+|hello+|hey+|salam|salaam|assalam[\s-]*o[\s-]*alaikum|as[\s-]*salamu[\s-]*alaikum|aoa|namaste|good\s*(?:morning|afternoon|evening)|سلام|السلام\s*علیکم|ہیلو|नमस्ते)[\s!.,?؟۔]*$/iu.test(normalized);
+}
+
 export type SearchRequest = { kind: "none" | "clarify" } | { kind: "public"; topic: string };
 
 const SEARCH_PREFIX = /^(?:please\s+)?(?:search(?:\s+(?:the web|online|karo|karain|karein))?(?:\s+for)?|look\s+up|google|(?:آن لائن\s+)?(?:تلاش کرو|تلاش کریں|سرچ کرو)|ويې لټوه|ڳوليو)(?=$|[\s:：,])\s*[:：,]?\s*/iu;

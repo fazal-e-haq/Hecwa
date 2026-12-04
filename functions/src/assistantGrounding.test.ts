@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canDraftScanReminder, catalogHints, getPublicSearchRequest, latestValidVitals, linkedSearchSources, onlineAssistantModel, validateVitalDraft, wantsLatestVitals } from "./assistantGrounding";
+import { isAssistantGreeting, canDraftScanReminder, catalogHints, getPublicSearchRequest, latestValidVitals, linkedSearchSources, onlineAssistantModel, validateVitalDraft, wantsLatestVitals } from "./assistantGrounding";
 
 test("only explicit bounded public searches are eligible", () => {
   assert.deepEqual(getPublicSearchRequest("Please search for Panadol syrup in Pakistan"), { kind: "public", topic: "Panadol syrup in Pakistan" });
@@ -86,4 +86,13 @@ test("a scan cannot invent a strength, an as-needed alarm or a default frequency
     { doseCode: "not OD" }, { doseCode: "0+0+0" }, { doseCode: "2+0+1" },
     { durationDays: 0 }, { foodTiming: "" }, { confidence: 0.55 }, { confidence: 2 },
   ]) assert.equal(canDraftScanReminder({ ...complete, ...change }), false, JSON.stringify(change));
+});
+
+test("only entire greeting turns are routed away from patient context", () => {
+  for (const text of [" Hi! ", "aoa", "السلام علیکم؟", "Good morning", "Ｈｉ"]) {
+    assert.equal(isAssistantGreeting(text), true, text);
+  }
+  for (const text of ["Hi, my BP is 120/80", "Hey, look up Panadol", "سلام، سینے میں درد", "good morning reminder"]) {
+    assert.equal(isAssistantGreeting(text), false, text);
+  }
 });

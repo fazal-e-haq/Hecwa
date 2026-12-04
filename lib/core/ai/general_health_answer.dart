@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_ai/firebase_ai.dart';
 import 'package:firebase_core/firebase_core.dart';
 
@@ -46,8 +48,33 @@ facility lookup for listings. Keep medication names and measurements intact.
 bool isGeneralHealthFallbackAllowed(String message) {
   if (message.length > 2000) return false;
   return !RegExp(
-    r'\b(?:latest|last recorded|my last|previous reading|history|saved|save|delete|record this|tracker|reminder|log this|search|look up|google|rating|reviews?|verified|in stock|availability|open now|hospital|clinic)\b|تلاش|سرچ|تازہ|آخری|ریکارڈ|ٹریکر|درجہ بندی|ہسپتال|کلینک|ويې لټوه|ڳوليو',
+    r'\b(?:latest|last recorded|my last|previous reading|history|saved|save|delete|remove|update|correct|edit|record this|record my|tracker|reminder|log this|log my|search|look up|google|rating|reviews?|verified|in stock|availability|open now|hospital|clinic)\b|تلاش|سرچ|تازہ|آخری|ریکارڈ|ٹریکر|درجہ بندی|ہسپتال|کلینک|حذف|محفوظ کرو|درج کرو|ويې لټوه|ثبت کړه|ڳوليو|محفوظ ڪريو',
     caseSensitive: false,
     unicode: true,
   ).hasMatch(message);
+}
+
+/// Safe diagnostic labels. Never return provider messages, keys or user data.
+String generalHealthFailureCode(Object error) {
+  if (error is TimeoutException) return 'timeout';
+  if (error is ServiceApiNotEnabled) return 'api_not_enabled';
+  if (error is QuotaExceeded) return 'quota';
+  if (error is InvalidApiKey) return 'api_key_rejected';
+  if (error is UnsupportedUserLocation) return 'unsupported_region';
+  if (error is FirebaseAIException) {
+    final message = error.message;
+    if (RegExp(
+      r'app[ _-]?check|attestation',
+      caseSensitive: false,
+    ).hasMatch(message)) {
+      return 'app_check_rejected';
+    }
+    if (RegExp(
+      r'permission_denied|unauthenticated|\b(?:401|403)\b',
+      caseSensitive: false,
+    ).hasMatch(message)) {
+      return 'access_rejected';
+    }
+  }
+  return 'unknown';
 }

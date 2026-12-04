@@ -130,7 +130,7 @@ class HealthTopicGuard {
   static bool isHealthFollowUp(String text) => _followUp.hasMatch(text);
 
   static final RegExp _greetingPattern = RegExp(
-    r'^(?:hi+|hello+|hey+|salam|salaam|assalam[\s-]*o[\s-]*alaikum|as[\s-]*salamu[\s-]*alaikum|aoa|namaste|good\s*(?:morning|afternoon|evening)|سلام|السلام\s*علیکم|ہیلو|नमस्ते)[\s!.,?]*$',
+    r'^(?:hi+|hello+|hey+|salam|salaam|assalam[\s-]*o[\s-]*alaikum|as[\s-]*salamu[\s-]*alaikum|aoa|namaste|good\s*(?:morning|afternoon|evening)|سلام|السلام\s*علیکم|ہیلو|नमस्ते)[\s!.,?؟۔]*$',
     caseSensitive: false,
     unicode: true,
   );
