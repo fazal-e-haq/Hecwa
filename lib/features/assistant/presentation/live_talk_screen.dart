@@ -14,15 +14,13 @@ import '../../../core/theme/hecwa_colors.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/hecwa_ai_orb.dart';
 import 'live_camera_view.dart';
+import 'live_caption_direction.dart';
 import 'voice_waveform.dart';
 
 /// Full-screen Hecwa Online Live Voice & Camera screen.
 /// Adapts cleanly to Light and Dark modes using Hecwa's emerald-teal palette.
 class LiveTalkScreen extends ConsumerStatefulWidget {
-  const LiveTalkScreen({
-    super.key,
-    this.startWithCamera = false,
-  });
+  const LiveTalkScreen({super.key, this.startWithCamera = false});
 
   /// When true (e.g. launched from Chat's "+" → "Live Camera"), automatically
   /// opens the camera and starts a live voice + vision session.
@@ -64,8 +62,7 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
         if (!canCamera) {
           setState(() {
             _camera = false;
-            _error =
-                'Live camera is available on Android and iOS devices. You can still use Live Voice here.';
+            _error = 'Live camera is available on Android and iOS devices. You can still use Live Voice here.';
           });
           return;
         }
@@ -113,37 +110,22 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
         'Saved memories: $memoryNote.';
   }
 
-  void _refreshProvidersAfterMutation(AgentToolExecutionResult res) {
-    if (!mounted || !res.mutatedAnything) return;
-    if (res.mutatedProfiles || res.mutatedMemories) {
-      ref.invalidate(familyProfilesProvider);
-      ref.invalidate(activeProfileHealthMemoriesProvider);
-    }
-    if (res.mutatedMedications || res.mutatedDoses) {
-      ref.invalidate(activeProfileMedicationsProvider);
-      ref.invalidate(activeProfileDoseLogsProvider);
-    }
-    if (res.mutatedVitals) {
-      ref.invalidate(activeProfileVitalsProvider);
-    }
-    ref.invalidate(unsyncedCountProvider);
-  }
-
   Future<void> _start() async {
     if (_active || _connecting) return;
     final online = ref.read(connectivityOnlineProvider).valueOrNull ?? true;
     final lang = ref.read(assistantLanguageProvider);
+    final profile = ref.read(activeProfileProvider);
     final run = ++_sessionId;
 
     if (!online) {
       setState(() {
-        _error =
-            'Live Voice requires an internet connection. Please connect to Wi-Fi or mobile data and try again.';
+        _error = 'Live Voice requires an internet connection. Please connect to Wi-Fi or mobile data and try again.';
       });
       return;
     }
 
     setState(() {
+      _turns.clear();
       _connecting = true;
       _error = null;
       _micMuted = false;
@@ -166,23 +148,39 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
           setState(() => _status = state);
         }
       };
-      session.onToolCall = (toolName, args) async {
-        final activeProfile = ref.read(activeProfileProvider);
-        if (activeProfile == null) {
-          return {'ok': false, 'error': 'No active profile'};
+      session.onToolCall = (toolName, _) async {
+        if (!mounted ||
+            run != _sessionId ||
+            profile == null ||
+            ref.read(activeProfileProvider)?.id != profile.id ||
+            !canExecuteLiveHealthTool(toolName)) {
+          return {'ok': false, 'error': 'Live profile or action unavailable'};
         }
         try {
           final toolkit = ref.read(hecwaAgentToolkitProvider);
           final res = await toolkit.executeTool(
             name: toolName,
-            args: args,
-            activeProfile: activeProfile,
-            languageCode: ref.read(assistantLanguageProvider).code,
+            args: const {},
+            activeProfile: profile,
+            languageCode: lang.code,
           );
-          _refreshProvidersAfterMutation(res);
-          return res.responseMap;
-        } catch (e) {
-          return {'ok': false, 'error': e.toString()};
+          if (!mounted ||
+              run != _sessionId ||
+              ref.read(activeProfileProvider)?.id != profile.id) {
+            return {'ok': false, 'error': 'Live profile changed'};
+          }
+          final summary = res.responseMap['activeProfileSummary'];
+          if (!res.ok || summary is! String || summary.trim().isEmpty) {
+            return {
+              'ok': false,
+              'error': 'No selected-profile overview available',
+            };
+          }
+          // The shared toolkit may also return other members' metadata.
+          // Live only needs the selected person's records.
+          return {'ok': true, 'activeProfileSummary': summary};
+        } catch (_) {
+          return {'ok': false, 'error': 'Could not read health records'};
         }
       };
       _live = session;
@@ -199,9 +197,7 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
       if (run != _sessionId) return;
       debugPrint('LiveTalkScreen._start error: $error');
       await _stop(
-        error: error is StateError
-            ? error.message
-            : 'Could not connect Live Voice right now. Please check your internet connection and try again.',
+        error: error is StateError ? error.message : 'Could not connect Live Voice right now. Please check your internet connection and try again.',
       );
     }
   }
@@ -229,6 +225,7 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
       setState(() {
         _connecting = false;
         _camera = false;
+        _turns.clear();
         _micMuted = false;
         _speakerMuted = false;
         _status = 'Ready to talk';
@@ -295,9 +292,7 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
                   children: [
                     // Live camera quick toggle
                     _LiveSheetTile(
-                      icon: _camera
-                          ? LucideIcons.videoOff
-                          : LucideIcons.camera,
+                      icon: _camera ? LucideIcons.videoOff : LucideIcons.camera,
                       label: _camera ? 'Stop camera' : 'Live camera',
                       background: tileBg,
                       active: _camera,
@@ -317,11 +312,19 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
                     ),
                     const SizedBox(height: 18),
                     AppText(
-                      'Voice Language',
+                      'Starting language',
                       variant: AppTextVariant.labelLarge,
                       color: context.colors.onSurfaceVariant,
                       fontWeight: FontWeight.w600,
                     ),
+                    if (_active || _connecting) ...[
+                      const SizedBox(height: 4),
+                      AppText(
+                        'Applies to the next call. You can ask Hecwa to switch languages during this call.',
+                        variant: AppTextVariant.bodySmall,
+                        color: context.colors.onSurfaceVariant,
+                      ),
+                    ],
                     const SizedBox(height: 10),
                     Wrap(
                       spacing: 8,
@@ -333,10 +336,12 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
                             label: lang.nativeName,
                             onTap: () {
                               sheetRef
-                                  .read(
-                                    assistantLanguageOverrideProvider.notifier,
-                                  )
-                                  .state = lang;
+                                      .read(
+                                        assistantLanguageOverrideProvider
+                                            .notifier,
+                                      )
+                                      .state =
+                                  lang;
                             },
                           ),
                       ],
@@ -385,9 +390,11 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
     final primary = context.colors.primary;
     final colors = context.hecwaColors;
 
-    final showCameraFullBleed = _active && _camera;
+    final showCameraFullBleed = _active && !_connecting && _camera;
     final canCamera =
-        !kIsWeb && (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS);
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS);
 
     final primaryActionLabel = _connecting
         ? 'Cancel connection'
@@ -401,7 +408,7 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
         _connecting ||
             lowerStatus.contains('think') ||
             lowerStatus.contains('connect') ||
-            lowerStatus.contains('updat')
+            lowerStatus.contains('checking')
         ? HecwaOrbMode.thinking
         : (_active && lowerStatus.contains('speak'))
         ? HecwaOrbMode.speaking
@@ -425,7 +432,8 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
                 if (mounted) {
                   setState(() {
                     _camera = false;
-                    _error = 'Camera could not open. You can still talk by voice.';
+                    _error =
+                        'Camera could not open. You can still talk by voice.';
                   });
                 }
               },
@@ -500,7 +508,21 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
                           iconSize: 22,
                           color: context.colors.onSurface,
                         ),
-                      const Spacer(),
+                      if (showCameraFullBleed)
+                        const Expanded(
+                          child: Padding(
+                            padding: EdgeInsetsDirectional.only(start: 6),
+                            child: AppText(
+                              'Camera shared. Hold the label steady in good light.',
+                              variant: AppTextVariant.bodySmall,
+                              color: Colors.white,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        )
+                      else
+                        const Spacer(),
                       if (showCameraFullBleed) ...[
                         _TopFloatingCircle(
                           icon: LucideIcons.refreshCw,
@@ -649,15 +671,25 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
                             fontWeight: FontWeight.w700,
                           ),
                           const SizedBox(height: 4),
-                          AppText(
-                            latestTurn.text,
-                            variant: AppTextVariant.bodyLarge,
-                            maxLines: 3,
-                            overflow: TextOverflow.ellipsis,
-                            color: showCameraFullBleed
-                                ? Colors.white
-                                : context.colors.onSurface,
-                            height: 1.4,
+                          Directionality(
+                            textDirection: liveCaptionDirection(
+                              latestTurn.text,
+                              fallback: aiLang.textDirection,
+                            ),
+                            child: SizedBox(
+                              width: double.infinity,
+                              child: AppText(
+                                latestTurn.text,
+                                variant: AppTextVariant.bodyLarge,
+                                textAlign: TextAlign.start,
+                                maxLines: 3,
+                                overflow: TextOverflow.ellipsis,
+                                color: showCameraFullBleed
+                                    ? Colors.white
+                                    : context.colors.onSurface,
+                                height: 1.4,
+                              ),
+                            ),
                           ),
                         ],
                       ),
@@ -726,7 +758,9 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
                           icon: _micMuted
                               ? LucideIcons.micOff
                               : LucideIcons.mic,
-                          tooltip: _micMuted ? 'Unmute microphone' : 'Mute microphone',
+                          tooltip: _micMuted
+                              ? 'Unmute microphone'
+                              : 'Mute microphone',
                           active: _micMuted,
                           darkBackdrop: showCameraFullBleed,
                           onTap: _active ? _toggleMicMute : _start,

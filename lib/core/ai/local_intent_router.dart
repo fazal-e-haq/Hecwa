@@ -455,15 +455,6 @@ class LocalIntentRouter {
       );
       if (addFoodOut != null) return addFoodOut;
 
-      final addMedOut = await _tryAddMedicationCommand(
-        text: text,
-        lower: lower,
-        activeProfile: activeProfile,
-        lang: lang,
-        sw: sw,
-      );
-      if (addMedOut != null) return addMedOut;
-
       final profileHealthOut = await _tryUpdateAllergyOrConditionCommand(
         text: text,
         lower: lower,
@@ -727,48 +718,6 @@ class LocalIntentRouter {
       }
     }
     return null;
-  }
-
-  Future<LocalIntentOutcome?> _tryAddMedicationCommand({
-    required String text,
-    required String lower,
-    required FamilyProfile activeProfile,
-    required String lang,
-    required Stopwatch sw,
-  }) async {
-    final medMatch = RegExp(
-      r'(?:add|save|schedule|remind(?:\s+me)?(?:\s+to\s+take)?)\s+(?:medicine\s+|medication\s+|tablet\s+|med\s+)?([A-Za-z][A-Za-z0-9\- ]{1,28}?)(?:\s+(\d+\s*(?:mg|mcg|ml|g)))?(?:\s+(OD|BD|TDS|QID|HS|SOS|\d\+\d\+\d))?(?:\s+(?:to|in)\s+(?:my\s+)?(?:tracker|medicines?|schedule|reminders?))',
-      caseSensitive: false,
-    ).firstMatch(text);
-    if (medMatch == null) return null;
-    final brand = (medMatch.group(1) ?? '').trim();
-    if (brand.isEmpty ||
-        RegExp(r'\b(food|fruit|diet|allergy|condition)\b', caseSensitive: false)
-            .hasMatch(brand)) {
-      return null;
-    }
-    final strength = (medMatch.group(2) ?? '').trim();
-    final doseCode = (medMatch.group(3) ?? 'OD').trim().toUpperCase();
-    final profiles = await _loadAllProfiles(activeProfile);
-    final target = _findMentionedProfile(lower, profiles) ?? activeProfile;
-    final out = await _toolkit.executeTool(
-      name: 'add_medication_reminder',
-      args: {
-        'brand': brand,
-        'strength': strength,
-        'doseCode': doseCode,
-      },
-      activeProfile: target,
-      languageCode: lang,
-    );
-    return LocalIntentOutcome(
-      title: out.actionBadge ?? 'Added $brand',
-      reply: out.humanSummary,
-      toolName: 'add_medication_reminder',
-      traceSummary: out.actionBadge ?? 'Added to Medicine Tracker',
-      durationMs: sw.elapsedMilliseconds,
-      mutatedDoses: out.mutatedMedications,
-    );
   }
 
   Future<LocalIntentOutcome?> _tryUpdateAllergyOrConditionCommand({

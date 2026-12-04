@@ -21,6 +21,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/hecwa_id.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/hecwa_ai_orb.dart';
+import '../../tracker/presentation/assistant_tracker_flow.dart';
 import 'live_talk_screen.dart';
 import 'voice_waveform.dart';
 
@@ -297,7 +298,10 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     final aiLang = ref.read(assistantLanguageProvider);
     final langCode = aiLang.code;
     final currentlyDark = context.isDark;
-    final historySnapshot = List<AssistantMessage>.from(_messages);
+    final historySnapshot =
+        _activeThread != null && _activeThread!.profileId != profile.id
+        ? <AssistantMessage>[]
+        : List<AssistantMessage>.from(_messages);
 
     if (_isDictating) {
       _dictationRun++;
@@ -320,29 +324,77 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     });
     _scrollToBottom();
     unawaited(_persistMessage(profileId: profile.id, message: userMsg));
+    final sentThreadId = _activeThread?.id;
+
+    // A response must never be appended to a different profile or thread if
+    // the user navigates while a callable or review dialog is in flight.
+    bool stillInOriginThread() =>
+        mounted &&
+        ref.read(activeProfileProvider)?.id == profile.id &&
+        _activeThread?.id == sentThreadId;
 
     try {
+      final trackerRequest =
+          isExplicitAssistantLookup(text) ||
+              EmergencyRedFlagGate.isEmergency(text)
+          ? null
+          : AssistantTrackerFlow.requestFor(
+              text,
+              previousUserMessages: historySnapshot
+                  .where((m) => m.isUser)
+                  .map((m) => m.text),
+            );
+      if (trackerRequest != null) {
+        final saved = await AssistantTrackerFlow.open(
+          context,
+          profile: profile,
+          request: trackerRequest,
+        );
+        if (!stillInOriginThread()) {
+          if (mounted) setState(() => _sending = false);
+          return;
+        }
+        final result = AssistantMessage(
+          id: HecwaId.prefixed('tracker'),
+          role: 'model',
+          text: _trackerReviewResult(langCode, saved),
+          timestamp: DateTime.now().millisecondsSinceEpoch,
+          engineMode: 'local_instant',
+        );
+        setState(() {
+          _messages.add(result);
+          _sending = false;
+        });
+        _scrollToBottom();
+        unawaited(_persistMessage(profileId: profile.id, message: result));
+        return;
+      }
+
       // Tier 1: Instant On-Device Local Router (<15ms, 0 cloud calls)
       // Handles theme controls, family member count/list, schedules, food updates,
       // profile switches, AI language switches, dose logging, and direct vital logs.
       LocalIntentOutcome? localOutcome;
       try {
         final localRouter = ref.read(localIntentRouterProvider);
-        localOutcome = await localRouter.tryExecute(
-          rawMessage: text,
-          activeProfile: profile,
-          currentlyDark: currentlyDark,
-          languageCode: langCode,
-          onSetTheme: (mode) =>
-              ref.read(appSettingsProvider.notifier).setThemeMode(mode),
-          onToggleTheme: () => ref
-              .read(appSettingsProvider.notifier)
-              .toggleDarkMode(currentlyDark: currentlyDark),
-          onSetAssistantLanguage: (lang) =>
-              ref.read(assistantLanguageOverrideProvider.notifier).state = lang,
-          onSelectProfile: (id) =>
-              ref.read(activeProfileIdProvider.notifier).state = id,
-        );
+        if (!isExplicitAssistantLookup(text) &&
+            !EmergencyRedFlagGate.isEmergency(text)) {
+          localOutcome = await localRouter.tryExecute(
+            rawMessage: text,
+            activeProfile: profile,
+            currentlyDark: currentlyDark,
+            languageCode: langCode,
+            onSetTheme: (mode) =>
+                ref.read(appSettingsProvider.notifier).setThemeMode(mode),
+            onToggleTheme: () => ref
+                .read(appSettingsProvider.notifier)
+                .toggleDarkMode(currentlyDark: currentlyDark),
+            onSetAssistantLanguage: (lang) =>
+                ref.read(assistantLanguageOverrideProvider.notifier).state =
+                    lang,
+            onSelectProfile: (id) =>
+                ref.read(activeProfileIdProvider.notifier).state = id,
+          );
+        }
       } catch (_) {
         // Safely fall through if localDbProvider isn't mounted (e.g., isolated mock tests).
       }
@@ -389,7 +441,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
         return;
       }
 
-      // Online Hecwa AI Agent (RAG + 10-tool native Gemini Function Calling)
+      // Online health answers and verified lookups use the Firebase callable.
       final router = ref.read(aiAgentRouterProvider);
       final reply = await router.sendMessage(
         message: text,
@@ -399,7 +451,10 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
         isOnline: isOnline,
       );
 
-      if (!mounted) return;
+      if (!stillInOriginThread()) {
+        if (mounted) setState(() => _sending = false);
+        return;
+      }
       setState(() {
         _messages.add(reply);
         _sending = false;
@@ -441,8 +496,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
           AssistantMessage(
             id: HecwaId.prefixed('err'),
             role: 'model',
-            text:
-                'Something went wrong while reaching Hecwa AI. Please try again or check your connection.',
+            text: 'Something went wrong while reaching Hecwa AI. Please try again or check your connection.',
             timestamp: DateTime.now().millisecondsSinceEpoch,
           ),
         );
@@ -520,7 +574,9 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
             offset: _inputCtrl.text.length,
           );
         });
-        if (handsFree && res.finalResult && res.recognizedWords.trim().isNotEmpty) {
+        if (handsFree &&
+            res.finalResult &&
+            res.recognizedWords.trim().isNotEmpty) {
           unawaited(_send(null, true));
         }
       },
@@ -663,10 +719,12 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                           selectedColor: primary,
                           onTap: () {
                             sheetRef
-                                .read(
-                                  assistantLanguageOverrideProvider.notifier,
-                                )
-                                .state = lang;
+                                    .read(
+                                      assistantLanguageOverrideProvider
+                                          .notifier,
+                                    )
+                                    .state =
+                                lang;
                           },
                         ),
                     ],
@@ -683,9 +741,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   void _openAttachSheet() {
     final isDark = context.isDark;
     final surface = isDark ? const Color(0xFF141918) : Colors.white;
-    final tileBg = isDark
-        ? const Color(0xFF1D2422)
-        : const Color(0xFFF1F5F3);
+    final tileBg = isDark ? const Color(0xFF1D2422) : const Color(0xFFF1F5F3);
 
     AppBottomSheet.show<void>(
       context: context,
@@ -764,9 +820,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       272.0,
       340.0,
     );
-    final drawerBg = isDark
-        ? const Color(0xFF0E1412)
-        : const Color(0xFFFDFEFE);
+    final drawerBg = isDark ? const Color(0xFF0E1412) : const Color(0xFFFDFEFE);
     final cloudSync = repo?.isCloudSyncActive ?? false;
     final syncLabel = cloudSync
         ? (isOnline ? 'Cloud Sync · Local Titles' : 'Offline · Auto-Syncs')
@@ -991,9 +1045,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     final firstName = (profile?.name ?? 'there').split(' ').first;
 
     const engineShort = 'AI';
-    final bgColor = isDark
-        ? const Color(0xFF070A09)
-        : const Color(0xFFF8FAF9);
+    final bgColor = isDark ? const Color(0xFF070A09) : const Color(0xFFF8FAF9);
 
     return Scaffold(
       key: _scaffoldKey,
@@ -1218,11 +1270,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                           ),
                           child: Row(
                             children: [
-                              Icon(
-                                item.icon,
-                                size: 20,
-                                color: muted,
-                              ),
+                              Icon(item.icon, size: 20, color: muted),
                               const SizedBox(width: 16),
                               Expanded(
                                 child: AppText(
@@ -1346,6 +1394,43 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                             height: 1.55,
                           ),
                         ),
+                        if (msg.searchSources.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 2,
+                            children: [
+                              for (final source in msg.searchSources)
+                                TextButton.icon(
+                                  icon: const Icon(
+                                    LucideIcons.externalLink,
+                                    size: 14,
+                                  ),
+                                  label: Text(
+                                    source.title,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  onPressed: () async {
+                                    var opened = false;
+                                    try {
+                                      opened = await launchUrl(
+                                        source.url,
+                                        mode: LaunchMode.externalApplication,
+                                      );
+                                    } catch (_) {
+                                      // No supported browser or the OS rejected the link.
+                                    }
+                                    if (!opened && context.mounted) {
+                                      AppSnackBar.warning(
+                                        context,
+                                        'Couldn’t open this source.',
+                                      );
+                                    }
+                                  },
+                                ),
+                            ],
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -1369,7 +1454,11 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(LucideIcons.bookmarkCheck, size: 13, color: primary),
+                        Icon(
+                          LucideIcons.bookmarkCheck,
+                          size: 13,
+                          color: primary,
+                        ),
                         const SizedBox(width: 6),
                         Flexible(
                           child: AppText(
@@ -1391,10 +1480,8 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                 _MemoryConsentCard(
                   memory: msg.pendingMemoryConsent!,
                   primary: primary,
-                  onSave: () => _confirmSensitiveMemory(
-                    msg,
-                    msg.pendingMemoryConsent!,
-                  ),
+                  onSave: () =>
+                      _confirmSensitiveMemory(msg, msg.pendingMemoryConsent!),
                   onIgnore: () => _dismissSensitiveMemory(msg),
                 ),
               ],
@@ -2214,11 +2301,7 @@ class _ChatThreadHistoryTile extends StatelessWidget {
               shape: BoxShape.circle,
               color: primary.withValues(alpha: selected ? 0.22 : 0.12),
             ),
-            child: Icon(
-              LucideIcons.messageSquare,
-              size: 16,
-              color: primary,
-            ),
+            child: Icon(LucideIcons.messageSquare, size: 16, color: primary),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -2266,3 +2349,24 @@ class _ChatThreadHistoryTile extends StatelessWidget {
     );
   }
 }
+
+String _trackerReviewResult(String language, bool saved) => switch (language) {
+  'ur' =>
+    saved
+        ? 'دوا ٹریکر میں شامل کر دی گئی ہے۔'
+        : 'ٹریکر میں کوئی تبدیلی نہیں کی گئی۔',
+  'ur-Latn' =>
+    saved
+        ? 'Dawa tracker mein add ho gayi hai.'
+        : 'Tracker mein koi tabdeeli nahi hui.',
+  'ps' => saved ? 'درمل ټرېکر ته ورزیات شول.' : 'په ټرېکر کې بدلون نه دی شوی.',
+  'pa' =>
+    saved ? 'دوا ٹریکر وچ شامل ہو گئی اے۔' : 'ٹریکر وچ کوئی تبدیلی نہیں ہوئی۔',
+  'sd' => saved ? 'دوا ٽريڪر ۾ شامل ٿي وئي.' : 'ٽريڪر ۾ ڪا تبديلي نه ٿي.',
+  'hi' =>
+    saved ? 'दवा ट्रैकर में जोड़ दी गई है।' : 'ट्रैकर में कोई बदलाव नहीं हुआ।',
+  _ =>
+    saved
+        ? 'Added to your medication tracker.'
+        : 'Nothing was added to your tracker.',
+};

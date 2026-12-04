@@ -23,6 +23,7 @@ class LiveCameraViewState extends State<LiveCameraView> {
   late Future<void> _setup;
   Future<void>? _capture;
   bool _closed = false;
+  bool _switching = false;
 
   @override
   void initState() {
@@ -33,7 +34,11 @@ class LiveCameraViewState extends State<LiveCameraView> {
   Future<void> _open() async {
     try {
       _cameras = await availableCameras();
-      if (_closed || _cameras.isEmpty) return;
+      if (_closed) return;
+      if (_cameras.isEmpty) {
+        widget.onFailure();
+        return;
+      }
       await _initControllerFor(_lens);
       if (_closed) return;
       if (widget.onFrame != null) {
@@ -68,6 +73,7 @@ class LiveCameraViewState extends State<LiveCameraView> {
     _camera = controller;
     await controller.initialize();
     if (_closed) {
+      if (identical(_camera, controller)) _camera = null;
       await controller.dispose();
       return;
     }
@@ -76,21 +82,27 @@ class LiveCameraViewState extends State<LiveCameraView> {
 
   /// Flips between back and front cameras without tearing down the live call.
   Future<void> switchCamera() async {
-    if (_closed || _cameras.length < 2) return;
+    if (_closed || _switching || _cameras.length < 2) return;
+    _switching = true;
     _lens = _lens == CameraLensDirection.back
         ? CameraLensDirection.front
         : CameraLensDirection.back;
-    _setup = _initControllerFor(_lens);
     try {
       await _setup;
+      await _capture;
+      if (_closed) return;
+      await (_setup = _initControllerFor(_lens));
     } catch (_) {
       if (!_closed) widget.onFailure();
+    } finally {
+      _switching = false;
     }
   }
 
   Future<void> _withPhoto(Future<void> Function(XFile file) use) async {
     final camera = _camera;
     if (_closed ||
+        _switching ||
         camera == null ||
         !camera.value.isInitialized ||
         _capture != null) {
@@ -152,9 +164,7 @@ class LiveCameraViewState extends State<LiveCameraView> {
     if (camera == null || !camera.value.isInitialized) {
       return const ColoredBox(
         color: Colors.black,
-        child: Center(
-          child: CircularProgressIndicator(color: Colors.white),
-        ),
+        child: Center(child: CircularProgressIndicator(color: Colors.white)),
       );
     }
     final previewSize = camera.value.previewSize;

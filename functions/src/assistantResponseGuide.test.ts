@@ -21,3 +21,13 @@ test("chat and lookup share locale, exact units and uncertainty guidance, but no
   assert.match(publicLookupResponseGuide(), /registration record is not evidence of present stock/);
   assert.doesNotMatch(publicLookupResponseGuide(), /exampleReply/);
 });
+
+test("emergency and lookup fallback notices are localized without asking Gemini", async () => {
+  const { assistantRouteNotice } = await import("./assistantResponseGuide");
+  const english = assistantRouteNotice("en", "emergency");
+  for (const lang of ["ur", "ur-Latn", "ps", "pa", "sd", "hi"]) {
+    assert.notEqual(assistantRouteNotice(lang, "emergency"), english);
+    assert.notEqual(assistantRouteNotice(lang, "clarify"), assistantRouteNotice(lang, "unverified"));
+  }
+  assert.equal(assistantRouteNotice("constructor", "emergency"), english);
+});

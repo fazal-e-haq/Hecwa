@@ -41,3 +41,48 @@ export function publicLookupResponseGuide(): string {
     "Summarize only what trustworthy sources actually verify. A regulator's registration record is not evidence of present stock. If sources disagree or do not identify the exact formulation, say so rather than combining the claims.",
   ].join("\n");
 }
+
+const localized = {
+  en: [
+    "These symptoms may indicate an emergency. Please seek emergency care now.",
+    "What public health topic or exact product name should I search for? Please leave out personal details.",
+    "I couldn’t verify this search with reliable sources.",
+  ],
+  ur: [
+    "یہ علامات ہنگامی ہو سکتی ہیں۔ براہ کرم فوراً ایمرجنسی طبی مدد حاصل کریں۔",
+    "کس عمومی صحت کے موضوع یا دوا کے درست نام کو تلاش کروں؟ ذاتی معلومات نہ دیں۔",
+    "میں اس تلاش کے نتیجے کی قابلِ اعتماد ذرائع سے تصدیق نہیں کر سکا۔",
+  ],
+  "ur-Latn": [
+    "Yeh alamat emergency ho sakti hain. Foran emergency medical madad lein.",
+    "Kis aam sehat ke mozu ya dawa ka exact naam search karoon? Zaati maloomat na dein.",
+    "Main is search ka nateeja bharosemand sources se verify nahi kar saka.",
+  ],
+  ps: [
+    "دا نښې ښايي بیړنۍ وي. مهرباني وکړئ سمدستي بیړنۍ طبي مرسته ترلاسه کړئ.",
+    "د روغتیا کومه عمومي موضوع یا د درملو کوم دقیق نوم ولټوم؟ شخصي معلومات مه ورکوئ.",
+    "ما د دې لټون پایله له باوري سرچینو نه شوه تاییدولای.",
+  ],
+  pa: [
+    "ایہ نشانیاں ایمرجنسی ہو سکدیاں نیں۔ مہربانی کرکے فوراً ایمرجنسی طبی مدد لو۔",
+    "صحت دا کیہڑا عام موضوع یا دوا دا پورا ناں لبھاں؟ ذاتی معلومات نہ دیو۔",
+    "میں ایس تلاش دا نتیجہ بھروسے جوگ ذرائع توں پکا نہیں کر سکیا۔",
+  ],
+  sd: [
+    "اهي علامتون هنگامي ٿي سگهن ٿيون. مهرباني ڪري فوراً هنگامي طبي مدد وٺو.",
+    "صحت جو ڪهڙو عام موضوع يا دوا جو پورو نالو ڳوليان؟ ذاتي ڄاڻ نه ڏيو.",
+    "مان هن ڳولا جي نتيجي جي ڀروسي وارن ذريعن مان تصديق نه ڪري سگهيس.",
+  ],
+  hi: [
+    "ये लक्षण आपात स्थिति के संकेत हो सकते हैं। तुरंत आपात चिकित्सा सहायता लें।",
+    "किस सामान्य स्वास्थ्य विषय या दवा के सही नाम को खोजूँ? निजी जानकारी न दें।",
+    "मैं भरोसेमंद स्रोतों से इस खोज की पुष्टि नहीं कर सका।",
+  ],
+} as const;
+
+export function assistantRouteNotice(language: string, kind: "emergency" | "clarify" | "unverified"): string {
+  const messages = Object.hasOwn(localized, language)
+    ? localized[language as keyof typeof localized]
+    : localized.en;
+  return messages[kind === "emergency" ? 0 : kind === "clarify" ? 1 : 2];
+}

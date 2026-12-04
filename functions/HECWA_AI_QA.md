@@ -1,8 +1,8 @@
 # Online assistant: staging and acceptance checks
 
-This branch changes Firebase Functions only. It does not reintroduce on-device AI
-or alter offline SQLite, reminders, or Flutter/Android code. It does not deploy
-anything. Use synthetic inputs in a non-production project or mocked provider.
+This branch changes Firebase Functions and the Flutter assistant. It does not
+reintroduce on-device generative AI or change Android platform files. Nothing is
+deployed. Use synthetic inputs in a non-production project or mocked provider.
 
 ## Routing
 
@@ -18,24 +18,29 @@ anything. Use synthetic inputs in a non-production project or mocked provider.
   Gemini TTS for the requested Pakistani speech style and lets it detect the
   language. Do not claim local-accent fidelity until verified with listeners.
 
-## What needs integration work
+## Flutter integration and release order
 
-The current Dart router tries the direct Gemini client first; the changed chat
-callable runs on its Firebase fallback path. Live Talk and live camera use Gemini
-Live directly; they cannot inherit these changes by deployment alone. The scan
-callable changes apply to camera captures that are sent for a document scan,
-not frames sent to the direct live session. The existing client does not render
-the new structured source or caption fields. A Flutter change is needed to route
-the relevant interactions to Firebase and render those fields.
-
-The existing app can add foods through its own tool path. This branch does not
-add unaudited server writes for food, tracker, or member deletion. To complete
-those flows in a later change, retain an exact active profile and verified item
-reference across turns. Route actions through the existing app repositories,
-show a tracker preview and written user confirmation, and require a separate,
-explicit, target-specific confirmation before deleting a member. The backend
-does not write a second vital row; the existing client owns log/sync with its ID.
-Correcting an old row requires a separate user-confirmed edit of that record.
+- Regular typed chat and dictated voice messages call Firebase for online
+  answers instead of silently falling back to a direct client model. Search
+  sends only the current request and language: no profile context or prior
+  conversation. An unverified result displays a clear failure, not a model
+  guess. Trusted links appear below the answer and persist in chat history.
+- Before preview distribution, use a staging Firebase app configuration and
+  test account. The staging Functions and matching Firestore rules need to be
+  available first; older rules reject messages with the new citation fields.
+  Do not apply these changes to production as an evaluation shortcut.
+- The tracker shortcut opens a review rather than saving a guessed daily
+  schedule. Confirm the specific family member, exact product, dose and clock
+  times before creating a daily reminder. Ambiguous references leave the field
+  blank. This flow is for ongoing daily schedules; it does not add an automatic
+  treatment end-date. No conversational member deletion was added.
+- Live Talk and live camera still stream directly to Gemini Live. Their
+  instructions and read-only tool boundary are tightened, and captions handle
+  Pakistani scripts. Live is not a backend Search session and cannot create
+  tracker entries or write records. It directs the user to regular chat for
+  those actions. Direct live mic, captions, camera, spoken numerals and accents
+  require Android device testing. Cameras used for one-off document scans still
+  use the existing scan callable.
 
 ## Before choosing Hydrogen or merging
 

@@ -6,7 +6,9 @@ enum HecwaLanguage {
   pashto('ps', 'پښتو', 'Pashto', true),
   english('en', 'English', 'English', false),
   hindi('hi', 'हिन्दी', 'Hindi', false),
-  romanUrdu('ur-Latn', 'Roman Urdu', 'Roman Urdu', false);
+  romanUrdu('ur-Latn', 'Roman Urdu', 'Roman Urdu', false),
+  punjabi('pa', 'پنجابی', 'Punjabi', true),
+  sindhi('sd', 'سنڌي', 'Sindhi', true);
 
   const HecwaLanguage(this.code, this.nativeName, this.englishName, this.isRtl);
 
@@ -40,15 +42,18 @@ class HecwaL10n {
 
   static const Map<String, Map<String, String>> _strings = {
     'en': {
-      'auth_welcome_art': 'A daughter and her mother read a medical report together.',
+      'auth_welcome_art':
+          'A daughter and her mother read a medical report together.',
       'welcome_title': 'Care for\nyour family.',
-      'welcome_body': 'Keep prescriptions, reminders and health records together.',
+      'welcome_body':
+          'Keep prescriptions, reminders and health records together.',
       'auth_login': 'Sign in',
       'auth_register': 'Create account',
       'login_title': 'Welcome back.',
       'register_title': 'Create your account.',
       'login_body': 'Sign in to open your family’s health records.',
-      'register_body': 'Use your email to keep your family’s care in one place.',
+      'register_body':
+          'Use your email to keep your family’s care in one place.',
       'auth_email': 'Email address',
       'auth_password': 'Password',
       'auth_confirm': 'Confirm password',
@@ -58,8 +63,10 @@ class HecwaL10n {
       'auth_password_required': 'Enter your password.',
       'auth_password_short': 'Use at least 6 characters.',
       'auth_password_match': 'Your passwords don’t match.',
-      'auth_email_used': 'This email already has an account. Sign in to continue.',
-      'auth_invalid_credentials': 'Check your email and password and try again.',
+      'auth_email_used':
+          'This email already has an account. Sign in to continue.',
+      'auth_invalid_credentials':
+          'Check your email and password and try again.',
       'auth_email_disabled': 'Email sign-in is unavailable. Continue with Google or try again later.',
       'auth_network': 'Check your connection and try again.',
       'auth_rate_limited': 'Too many attempts. Please try again later.',
@@ -78,8 +85,7 @@ class HecwaL10n {
       'auth_legal_prefix': 'I agree to the ',
       'auth_legal_and': ' and ',
       'auth_legal_suffix': '.',
-      'auth_legal_required':
-          'Please accept the Terms of Service and Privacy Policy to create your account.',
+      'auth_legal_required': 'Please accept the Terms of Service and Privacy Policy to create your account.',
       'art_scan': 'A phone scanning a prescription to help explain it.',
       'art_safety':
           'A magnifying glass comparing medicines for duplicate ingredients.',
@@ -89,7 +95,8 @@ class HecwaL10n {
       'profile_empty_title': 'Care starts with your family',
       'profile_empty_body': 'Tap Add Profile to keep each family member’s medicines and health records together.',
       'settings': 'Settings',
-      'settings_subtitle': 'Manage your appearance, AI voice, reminders, and account.',
+      'settings_subtitle':
+          'Manage your appearance, AI voice, reminders, and account.',
       'settings_sign_out_error': 'Could not sign out. Please try again.',
       'signing_out': 'Signing out…',
       'app_name': 'Hecwa',
@@ -278,14 +285,14 @@ class HecwaL10n {
       'terms_of_service': 'سروس کی شرائط',
       'terms_of_service_sub': 'استعمال کی شرائط اور طبی احتیاطی نوٹ',
       'privacy_policy': 'پرائیویسی پالیسی',
-      'privacy_policy_sub': 'ہیکوا آپ کے خاندانی صحت ریکارڈ کی حفاظت کیسے کرتا ہے',
+      'privacy_policy_sub':
+          'ہیکوا آپ کے خاندانی صحت ریکارڈ کی حفاظت کیسے کرتا ہے',
       'legal_section': 'قانونی معلومات',
       'legal_open_error': 'لنک اس وقت نہیں کھل سکا۔ براہ کرم دوبارہ کوشش کریں۔',
       'auth_legal_prefix': 'میں ',
       'auth_legal_and': ' اور ',
       'auth_legal_suffix': ' سے اتفاق کرتا/کرتی ہوں۔',
-      'auth_legal_required':
-          'اکاؤنٹ بنانے کے لیے سروس کی شرائط اور پرائیویسی پالیسی کو قبول کریں۔',
+      'auth_legal_required': 'اکاؤنٹ بنانے کے لیے سروس کی شرائط اور پرائیویسی پالیسی کو قبول کریں۔',
     },
     'ps': {
       'app_name': 'هیکوا',
@@ -366,9 +373,11 @@ class HecwaL10n {
       'terms_of_service': 'د خدمت شرایط',
       'terms_of_service_sub': 'د کارونې لارښوونې او طبي خوندیتوب یادونه',
       'privacy_policy': 'د محرمیت پالیسي',
-      'privacy_policy_sub': 'هیکوا ستاسو د کورنۍ روغتیا معلومات څنګه خوندي ساتي',
+      'privacy_policy_sub':
+          'هیکوا ستاسو د کورنۍ روغتیا معلومات څنګه خوندي ساتي',
       'legal_section': 'قانوني معلومات',
-      'legal_open_error': 'لینک اوس مهال پرانیستل نه شو. مهرباني وکړئ بیا هڅه وکړئ.',
+      'legal_open_error':
+          'لینک اوس مهال پرانیستل نه شو. مهرباني وکړئ بیا هڅه وکړئ.',
       'auth_legal_prefix': 'زه د ',
       'auth_legal_and': ' او ',
       'auth_legal_suffix': ' سره موافق یم.',
@@ -456,14 +465,14 @@ class HecwaL10n {
       'terms_of_service': 'सेवा की शर्तें',
       'terms_of_service_sub': 'उपयोग के नियम और चिकित्सकीय सुरक्षा सूचना',
       'privacy_policy': 'गोपनीयता नीति',
-      'privacy_policy_sub': 'हेक्वा आपके परिवार के हेल्थ वॉल्ट की सुरक्षा कैसे करता है',
+      'privacy_policy_sub':
+          'हेक्वा आपके परिवार के हेल्थ वॉल्ट की सुरक्षा कैसे करता है',
       'legal_section': 'कानूनी जानकारी',
       'legal_open_error': 'लिंक अभी नहीं खुल सका। कृपया फिर से प्रयास करें।',
       'auth_legal_prefix': 'मैं ',
       'auth_legal_and': ' और ',
       'auth_legal_suffix': ' से सहमत हूँ।',
-      'auth_legal_required':
-          'अकाउंट बनाने के लिए कृपया सेवा की शर्तें और गोपनीयता नीति स्वीकार करें।',
+      'auth_legal_required': 'अकाउंट बनाने के लिए कृपया सेवा की शर्तें और गोपनीयता नीति स्वीकार करें।',
     },
     'ur-Latn': {
       'app_name': 'Hecwa',
@@ -542,18 +551,19 @@ class HecwaL10n {
       'food_view_guide': 'Guide',
       'food_refresh_ai': 'AI se Update Karein',
       'food_updating': 'Guide tayar ho rahi hai…',
-      'food_updated_toast': 'Aapki profile ke mutabiq food aur fruits guide update ho gayi.',
+      'food_updated_toast':
+          'Aapki profile ke mutabiq food aur fruits guide update ho gayi.',
       'terms_of_service': 'Terms of Service',
       'terms_of_service_sub': 'Istemal ki sharait aur tibbi ehtiyati note',
       'privacy_policy': 'Privacy Policy',
-      'privacy_policy_sub': 'Hecwa aapki family health records ki hifazat kaise karta hai',
+      'privacy_policy_sub':
+          'Hecwa aapki family health records ki hifazat kaise karta hai',
       'legal_section': 'Legal',
       'legal_open_error': 'Link abhi nahi khul saka. Dobara koshish karein.',
       'auth_legal_prefix': 'Main ',
       'auth_legal_and': ' aur ',
       'auth_legal_suffix': ' se ittefaq karta/karti hoon.',
-      'auth_legal_required':
-          'Account banane ke liye Terms of Service aur Privacy Policy ko qabool karein.',
+      'auth_legal_required': 'Account banane ke liye Terms of Service aur Privacy Policy ko qabool karein.',
     },
   };
 }
