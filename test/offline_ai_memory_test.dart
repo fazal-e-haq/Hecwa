@@ -424,7 +424,9 @@ void main() {
       await tester.tap(find.byTooltip('Voice filters').first);
       await tester.pumpAndSettle();
       expect(find.text('Voice Filters & Options'), findsOneWidget);
-      expect(find.text('Voice Language'), findsOneWidget);
+      expect(find.text('Starting language'), findsOneWidget);
+      expect(find.text('پنجابی'), findsOneWidget);
+      expect(find.text('سنڌي'), findsOneWidget);
       expect(find.text('Mute Speaker'), findsOneWidget);
       expect(find.text('Show Live Captions'), findsOneWidget);
     });
