@@ -359,11 +359,8 @@ void main() {
         expect(router.routerDelegate.currentConfiguration.uri.path, '/home');
         await tester.tap(find.byTooltip('Notifications'));
         await tester.pumpAndSettle();
-        expect(find.text('Recent dose activity'), findsOneWidget);
-        expect(
-          find.text('No device reminders scheduled for this profile.'),
-          findsOneWidget,
-        );
+        expect(find.text('Today’s doses'), findsOneWidget);
+        expect(find.text('Recent dose activity'), findsNothing);
         router.pop();
         await tester.pumpAndSettle();
         final aiFab = find.byTooltip('Hecwa Assistant');
