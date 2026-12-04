@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +12,7 @@ import '../services/tracker_and_vital_analytics.dart';
 import '../state/app_providers.dart';
 import '../utils/hecwa_id.dart';
 import 'assistant_models.dart';
+import 'general_health_answer.dart';
 import 'health_memory_engine.dart';
 import 'scan_analysis_models.dart';
 
@@ -23,7 +26,15 @@ class AiAgentRouter {
     required PlacesService placesService,
     FirebaseFunctions? functions,
     Future<dynamic> Function(Map<String, dynamic>)? chatRequest,
-  }) : this._(localDb, syncService, placesService, functions, chatRequest);
+    Future<String?> Function(String, String)? generalAnswerRequest,
+  }) : this._(
+         localDb,
+         syncService,
+         placesService,
+         functions,
+         chatRequest,
+         generalAnswerRequest ?? requestGeneralHealthAnswer,
+       );
 
   AiAgentRouter._(
     this._localDb,
@@ -31,6 +42,7 @@ class AiAgentRouter {
     this._placesService,
     this._functionsOverride,
     this._chatRequest,
+    this._generalAnswerRequest,
   );
 
   final LocalDbRepository _localDb;
@@ -38,6 +50,7 @@ class AiAgentRouter {
   final PlacesService _placesService;
   final FirebaseFunctions? _functionsOverride;
   final Future<dynamic> Function(Map<String, dynamic>)? _chatRequest;
+  final Future<String?> Function(String, String) _generalAnswerRequest;
 
   FirebaseFunctions get _functions =>
       _functionsOverride ??
@@ -85,27 +98,36 @@ class AiAgentRouter {
       );
     }
 
-    // Handle brief greetings warmly & concisely — introduce Hecwa ONLY on the
-    // first turn so follow-up "hi" never repeats a robotic self-introduction.
-    if (HealthTopicGuard.isGreeting(message)) {
-      final firstName = profile.name.split(' ').first;
-      final greetingText = history.isEmpty
-          ? HealthTopicGuard.localizedGreetingReply(languageCode, firstName)
-          : switch (languageCode) {
-              'ur' => 'جی $firstName! بتائیے کیسے مدد کروں؟',
-              'ur-Latn' => 'Ji $firstName! Bataiye kaise madad karoon?',
-              'ps' => 'هو $firstName! څنګه مرسته کولی شم؟',
-              'hi' => 'जी $firstName! बताइए कैसे मदद करूँ?',
-              _ => 'Hi $firstName! What can I help you with?',
-            };
+    final facilityLookup = PakistanCareLookup.tryParse(
+      message,
+      defaultCity: '',
+    );
+    if (facilityLookup != null) {
+      final directory = await _placesService.lookupPakistanCare(
+        facilityLookup,
+        isOnline: isOnline,
+      );
+      final isListed = directory.source == 'google_places_v1';
       return AssistantMessage(
         id: msgId,
         role: 'model',
-        text: greetingText,
+        text: _careDirectoryIntro(languageCode, isListed),
         timestamp: now,
-        engineMode: 'cloud_gemini',
+        careNavigation: CareNavigationData(
+          specialistType: facilityLookup.city.isEmpty
+              ? 'Hospitals and clinics in Pakistan'
+              : 'Hospitals and clinics in ${facilityLookup.city}',
+          nearbyQuery: directory.query,
+          nearbyPlaces: directory.places,
+          placesSource: directory.source,
+          directoryLookup: true,
+        ),
       );
     }
+
+    // A greeting uses the same online AI path, not a canned reply.
+    final greeting = HealthTopicGuard.isGreeting(message);
+    final needsProfile = !isPublicLookup && !greeting;
 
     // Decline unrelated requests before reading health records or calling a model.
     if (!isPublicLookup && HealthTopicGuard.isClearlyOffTopic(message)) {
@@ -138,7 +160,7 @@ class AiAgentRouter {
 
     // Public lookup sends no family context or history in its payload and never
     // runs memory extraction. Offline records and reminders are separate.
-    final localContext = isOnline && !isPublicLookup
+    final localContext = isOnline && needsProfile
         ? await Future.wait([
             _localDb.getMedications(profileId),
             _localDb.getVitals(profileId),
@@ -148,9 +170,9 @@ class AiAgentRouter {
         .where((m) => m.active)
         .take(20);
     final vitals = localContext?[1] as List<VitalRecord>? ?? const [];
-    final extraction = isPublicLookup
-        ? null
-        : HealthMemoryEngine.extract(message, profile: profile);
+    final extraction = needsProfile
+        ? HealthMemoryEngine.extract(message, profile: profile)
+        : null;
     var effectiveProfile = profile;
     String? memorySavedNotice;
     HealthMemoryRecord? pendingMemoryConsent;
@@ -198,15 +220,16 @@ class AiAgentRouter {
     }
 
     if (isOnline) {
+      var receivedAnswer = false;
       try {
         final tStart = DateTime.now().millisecondsSinceEpoch;
         final payload = <String, dynamic>{
           'message': message,
-          if (!isPublicLookup) 'profileId': profileId,
+          if (needsProfile) 'profileId': profileId,
           'language': languageCode,
           // Latest four turns keep the prompt small and relevant, lowering
           // response latency and token cost without losing conversation flow.
-          if (!isPublicLookup)
+          if (needsProfile)
             'history': history
                 .where((m) => !m.isEmergency)
                 .toList()
@@ -216,7 +239,7 @@ class AiAgentRouter {
                 .reversed
                 .map((m) => {'role': m.role, 'text': m.text})
                 .toList(),
-          if (!isPublicLookup)
+          if (needsProfile)
             'fallbackProfileContext': {
               'profileId': profileId,
               'name': effectiveProfile.name,
@@ -250,16 +273,19 @@ class AiAgentRouter {
                         .httpsCallable(
                           'sehatAssistantChat',
                           options: HttpsCallableOptions(
-                            timeout: const Duration(seconds: 20),
+                            timeout: const Duration(seconds: 14),
                           ),
                         )
                         .call<dynamic>(payload))
                     .data,
         );
         final reply = data['reply'];
-        if (reply is! String || reply.trim().isEmpty) {
-          throw const FormatException('Empty assistant reply');
+        if (reply is! String ||
+            reply.trim().isEmpty ||
+            (greeting && data['offTopicDeclined'] == true)) {
+          throw const FormatException('No applicable assistant reply');
         }
+        receivedAnswer = true;
         final searchStatus = AssistantSearchStatus.fromWire(
           data['searchStatus'],
         );
@@ -281,7 +307,7 @@ class AiAgentRouter {
 
         // Mirror any conversational vital update locally + compute baseline delta.
         VitalLoggedSummary? vitalSummary;
-        if (!isPublicLookup && data['vitalLogged'] is Map) {
+        if (needsProfile && data['vitalLogged'] is Map) {
           final parsedVital = VitalLoggedSummary.fromMap(
             _asStringMap(data['vitalLogged']),
           );
@@ -332,7 +358,7 @@ class AiAgentRouter {
 
         // Attach real open nearby clinics via Tool 9 (`find_nearby_care`) when Care Navigation triggers.
         CareNavigationData? careNav;
-        if (!isPublicLookup && data['careNavigation'] is Map) {
+        if (needsProfile && data['careNavigation'] is Map) {
           final parsedCare = CareNavigationData.fromMap(
             _asStringMap(data['careNavigation']),
           );
@@ -394,6 +420,41 @@ class AiAgentRouter {
         );
       } catch (error) {
         debugPrint('Cloud Sehat Assistant failed: ${error.runtimeType}');
+        if (!receivedAnswer &&
+            !isPublicLookup &&
+            _canRetryWithGeneralAnswer(error) &&
+            isGeneralHealthFallbackAllowed(message)) {
+          try {
+            final fallback = (await _generalAnswerRequest(
+              message,
+              languageCode,
+            ).timeout(const Duration(seconds: 10)))?.trim();
+            if (fallback != null && fallback.isNotEmpty) {
+              return AssistantMessage(
+                id: msgId,
+                role: 'model',
+                text: fallback,
+                timestamp: now,
+                memorySavedNotice: memorySavedNotice,
+                pendingMemoryConsent: pendingMemoryConsent,
+                trace: const [
+                  AgentTraceEntry(
+                    toolName: 'sehat_general_online_fallback',
+                    title: 'General online answer',
+                    inputSummary: 'Current turn only',
+                    outputSummary: 'No web search or profile tools',
+                    durationMs: 0,
+                    status: 'warning',
+                  ),
+                ],
+              );
+            }
+          } catch (fallbackError) {
+            debugPrint(
+              'General health AI unavailable: ${fallbackError.runtimeType}',
+            );
+          }
+        }
         return AssistantMessage(
           id: msgId,
           role: 'model',
@@ -431,6 +492,54 @@ class AiAgentRouter {
     );
   }
 }
+
+String _careDirectoryIntro(
+  String language,
+  bool hasListings,
+) => switch (language) {
+  'ur' =>
+    hasListings
+        ? 'یہ Google Maps کی فہرست ہے۔ جانے سے پہلے اوقات اور دستیابی کی تصدیق کریں۔'
+        : 'یہاں تصدیق شدہ تفصیلات دستیاب نہیں۔ تازہ معلومات کے لیے Google Maps کھولیں۔',
+  'ur-Latn' =>
+    hasListings
+        ? 'Yeh Google Maps ki listings hain. Jane se pehle timings aur availability confirm kar lein.'
+        : 'Yahan verified details nahi mil sakin. Taza maloomat ke liye Google Maps kholain.',
+  'ps' =>
+    hasListings
+        ? 'دا د Google Maps پایلې دي. له تګ مخکې وختونه او موجودیت تایید کړئ.'
+        : 'دلته کره معلومات ونه موندل شول. تازه معلومات په Google Maps کې وګورئ.',
+  'pa' =>
+    hasListings
+        ? 'ایہ Google Maps دے نتیجے نیں۔ جان توں پہلاں اوقات پکے کر لو۔'
+        : 'ایتھے پکی معلومات نہیں لبھیاں۔ تازہ معلومات لئی Google Maps کھولو۔',
+  'sd' =>
+    hasListings
+        ? 'هي Google Maps جا نتيجا آهن. وڃڻ کان اڳ وقت ۽ دستيابي جي تصديق ڪريو.'
+        : 'هتي تصديق ٿيل ڄاڻ نه ملي. تازي ڄاڻ لاءِ Google Maps کوليو.',
+  'hi' =>
+    hasListings
+        ? 'ये Google Maps की लिस्टिंग हैं। जाने से पहले समय और उपलब्धता की पुष्टि करें।'
+        : 'यहाँ सत्यापित जानकारी नहीं मिली। ताज़ा जानकारी के लिए Google Maps खोलें।',
+  _ =>
+    hasListings
+        ? 'Check Google Maps for current listings, and confirm hours and services before you go.'
+        : 'I couldn’t verify the details in Hecwa. Open Google Maps for current listings.',
+};
+
+bool _canRetryWithGeneralAnswer(Object error) =>
+    error is TimeoutException ||
+    error is FormatException ||
+    (error is FirebaseFunctionsException &&
+        const {
+          'internal',
+          'unknown',
+          'unavailable',
+          'deadline-exceeded',
+          'not-found',
+          'failed-precondition',
+          'unauthenticated',
+        }.contains(error.code));
 
 Map<String, dynamic> _asStringMap(dynamic raw) {
   if (raw is Map) {

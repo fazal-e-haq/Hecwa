@@ -137,23 +137,6 @@ class HealthTopicGuard {
 
   static bool isGreeting(String text) => _greetingPattern.hasMatch(text.trim());
 
-  static String localizedGreetingReply(String languageCode, String firstName) {
-    final name = firstName.trim();
-    final forName = name.isEmpty ? 'your family' : name;
-    switch (languageCode) {
-      case 'ur':
-        return 'السلام علیکم! میں ہیکوا AI ہوں۔ آج $forName کی دوائیوں، رپورٹ یا صحت کے بارے میں کیسے مدد کروں؟';
-      case 'ps':
-        return 'سلام! زه هیکوا AI یم. نن د $forName د درملو، راپور یا روغتیا په اړه څنګه مرسته کولی شم؟';
-      case 'hi':
-        return 'नमस्ते! मैं हेक्वा AI हूँ। आज $forName की दवाइयों, रिपोर्ट या सेहत में कैसे मदद करूँ?';
-      case 'ur-Latn':
-        return 'Assalam-o-Alaikum! Main Hecwa AI hoon. Aaj $forName ki dawaiyon, report ya sehat ke baare mein kaise madad karoon?';
-      default:
-        return 'Hello! I am Hecwa AI. How can I help with $forName\'s medicines, reports, or health today?';
-    }
-  }
-
   static bool isClearlyOffTopic(String message) {
     final trimmed = message.trim();
     if (trimmed.isEmpty) return false;
@@ -233,6 +216,7 @@ class CareNavigationData {
     this.doctorHandoverEn = '',
     this.nearbyPlaces = const [],
     this.placesSource = '',
+    this.directoryLookup = false,
   });
 
   final String specialistType;
@@ -241,6 +225,7 @@ class CareNavigationData {
   final String doctorHandoverEn;
   final List<NearbyPlaceItem> nearbyPlaces;
   final String placesSource;
+  final bool directoryLookup;
 
   CareNavigationData copyWith({
     List<NearbyPlaceItem>? nearbyPlaces,
@@ -253,6 +238,7 @@ class CareNavigationData {
       doctorHandoverEn: doctorHandoverEn,
       nearbyPlaces: nearbyPlaces ?? this.nearbyPlaces,
       placesSource: placesSource ?? this.placesSource,
+      directoryLookup: directoryLookup,
     );
   }
 
@@ -277,17 +263,37 @@ class CareNavigationData {
                 .toList()
           : const [],
       placesSource: (map['placesSource'] ?? '').toString(),
+      directoryLookup: map['directoryLookup'] == true,
     );
   }
 
-  Map<String, dynamic> toMap() => {
-    'specialistType': specialistType,
-    'discussionLabs': discussionLabs,
-    'nearbyQuery': nearbyQuery,
-    'doctorHandoverEn': doctorHandoverEn,
-    'nearbyPlaces': nearbyPlaces.take(5).map((p) => p.toMap()).toList(),
-    'placesSource': placesSource,
-  };
+  Map<String, dynamic> toMap() {
+    // Places listing content stays in the current session. On reload only
+    // rebuild a search shortcut from the bounded public directory query.
+    final isLivePlaces = placesSource == 'google_places_v1';
+    final savedPlaces = isLivePlaces
+        ? [
+            if (directoryLookup && nearbyQuery.isNotEmpty)
+              NearbyPlaceItem(
+                name: 'Refresh listings on Google Maps',
+                address: '',
+                mapsUrl: Uri.https('www.google.com', '/maps/search/', {
+                  'api': '1',
+                  'query': nearbyQuery,
+                }).toString(),
+              ),
+          ]
+        : nearbyPlaces;
+    return {
+      'specialistType': specialistType,
+      'discussionLabs': discussionLabs,
+      'nearbyQuery': nearbyQuery,
+      'doctorHandoverEn': doctorHandoverEn,
+      'nearbyPlaces': savedPlaces.take(5).map((p) => p.toMap()).toList(),
+      'placesSource': isLivePlaces ? 'maps_deep_link_fallback' : placesSource,
+      if (directoryLookup) 'directoryLookup': true,
+    };
+  }
 }
 
 @immutable

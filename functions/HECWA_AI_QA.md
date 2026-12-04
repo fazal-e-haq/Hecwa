@@ -20,11 +20,20 @@ deployed. Use synthetic inputs in a non-production project or mocked provider.
 
 ## Flutter integration and release order
 
-- Regular typed chat and dictated voice messages call Firebase for online
-  answers instead of silently falling back to a direct client model. Search
-  sends only the current request and language: no profile context or prior
-  conversation. An unverified result displays a clear failure, not a model
-  guess. Trusted links appear below the answer and persist in chat history.
+- Regular typed chat and dictated voice messages prefer the Firebase callable.
+  Greetings are answered by the model, not a local canned reply. If the
+  callable fails with an availability or missing-session error, Firebase AI
+  Logic can give a single-turn general answer using only that turn and locale.
+  This limited path has no record, write, or Search tools and is never used for
+  verified lookups or saved-record questions.
+- A public web search sends only the current request and language, not profile
+  context or past chat. For unverified results, the app says it could not verify
+  the answer rather than guessing. Trusted links appear below verified answers.
+- Explicit queries for Pakistani hospitals and clinics route to a directory,
+  not to the health model. The authenticated, opt-in Places route returns
+  available name, address, ratings, review count, phone, and open status for
+  supported Pakistani listings only. If the route or key is unavailable, the
+  app shows a Google Maps search shortcut and claims no listing details.
 - Before preview distribution, use a staging Firebase app configuration and
   test account. The staging Functions and matching Firestore rules need to be
   available first; older rules reject messages with the new citation fields.

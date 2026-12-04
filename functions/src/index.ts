@@ -12,6 +12,7 @@ import {
   type MedInput,
 } from "./clinicalEngine";
 import { getPublicSearchRequest, linkedSearchSources, latestValidVitals, validateVitalDraft, catalogHints, onlineAssistantModel, wantsLatestVitals, canDraftScanReminder } from "./assistantGrounding";
+import { findPakistanCareListings } from "./pakistanCareDirectory";
 import { assistantRouteNotice, chatResponseGuide, publicLookupResponseGuide } from "./assistantResponseGuide";
 import { pcmToWavBuffer } from "./wavHelper";
 import { resolveFoodPhotoUrl } from "./foodPhotoResolver";
@@ -883,6 +884,11 @@ export const findNearbyCare = onCall(
       openNow?: boolean;
     };
 
+    const lookupData = request.data as Record<string, unknown> | null;
+    if (lookupData?.lookupMode === "pakistan_directory") {
+      return await findPakistanCareListings(lookupData, process.env.GOOGLE_PLACES_API_KEY);
+    }
+
     const facilityType = body.facilityType || "hospital";
     const keyword = body.specialistKeyword?.trim() || "";
     const city = body.city?.trim() || "Islamabad Pakistan";
@@ -899,13 +905,13 @@ export const findNearbyCare = onCall(
         query: textQuery,
         places: [
           {
-            name: `Search Open ${keyword || facilityType} on Google Maps`,
+            name: `Search ${keyword || facilityType} on Google Maps`,
             address: body.lat
               ? `Near (${body.lat.toFixed(4)}, ${body.lng?.toFixed(4)})`
               : city,
             rating: null,
             userRatingCount: 0,
-            openNow: true,
+            openNow: null,
             phone: "",
             mapsUrl: body.lat && body.lng
               ? `https://www.google.com/maps/search/?api=1&query=${encoded}&center=${body.lat},${body.lng}`
@@ -1505,7 +1511,7 @@ ${publicLookupResponseGuide()}`,
       : null;
     const systemInstruction = `You are Hecwa, a concise and friendly family health assistant for Pakistan. Answer in ${languageName(language)}. Respect mixed-language speech; preserve medication names, numerals, and units exactly.
 
-Only answer health-related questions: health education, symptoms, medicine labels, lab reports, vitals, nutrition, activity, and care navigation. Provide general information, not diagnosis, personalized medicine selection, treatment changes or dosing. If urgent, give clear escalation instead of a long answer. Do not guess unreadable or ambiguous names, strengths, or quantities. Distinguish product information from real stock/registration status. Use one focused follow-up when a fact is missing. Do not imply you searched, saved, or deleted anything without a verified result. Do not claim that a family record is current unless it is actually provided below. For a new vital, only return a draft when the user clearly reports a complete new measurement in their latest message; never infer the second BP number, units, older corrections, or values from previous messages. For normal spoken answers lead with the answer and use roughly two to four sentences. For uncertain or high-risk topics, prioritize clarity over brevity.
+Reply naturally to a brief greeting without claiming access to health records. Otherwise only answer health-related questions: health education, symptoms, medicine labels, lab reports, vitals, nutrition, activity, and care navigation. Provide general information, not diagnosis, personalized medicine selection, treatment changes or dosing. If urgent, give clear escalation instead of a long answer. Do not guess unreadable or ambiguous names, strengths, or quantities. Distinguish product information from real stock/registration status. Use one focused follow-up when a fact is missing. Do not imply you searched, saved, or deleted anything without a verified result. Do not claim that a family record is current unless it is actually provided below. For a new vital, only return a draft when the user clearly reports a complete new measurement in their latest message; never infer the second BP number, units, older corrections, or values from previous messages. For normal spoken answers lead with the answer and use roughly two to four sentences. For uncertain or high-risk topics, prioritize clarity over brevity.
 
 ${chatResponseGuide()}
 
