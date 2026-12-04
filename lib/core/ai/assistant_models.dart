@@ -62,6 +62,10 @@ class EmergencyRedFlagGate {
         return 'یہ علامات سنگین ایمرجنسی ہو سکتی ہیں۔ براہ کرم فوراً قریبی ایمرجنسی ہسپتال جائیں۔ انتظار نہ کریں۔';
       case 'ps':
         return 'دا نښې ممکن جدي بیړنۍ حالت وي. مهرباني وکړئ سمدستي نږدې بیړني روغتون ته لاړ شئ.';
+      case 'pa':
+        return 'ایہ نشانیاں ایمرجنسی ہو سکدیاں نیں۔ فوراً ایمرجنسی طبی مدد لو۔';
+      case 'sd':
+        return 'اهي علامتون هنگامي ٿي سگهن ٿيون. فوراً هنگامي طبي مدد وٺو.';
       case 'hi':
         return 'ये लक्षण गंभीर आपातकाल हो सकते हैं। कृपया तुरंत नजदीकी अस्पताल के इमरजेंसी वार्ड में जाएं।';
       case 'ur-Latn':
@@ -331,6 +335,102 @@ class VitalLoggedSummary {
   };
 }
 
+/// Cross-language command detection for routing only. The backend decides if
+/// the supplied topic is safe to send to public Search.
+bool isExplicitAssistantLookup(String text) => RegExp(
+  r'^(?:please\s+)?(?:search|look\s+up|google|(?:آن لائن\s+)?(?:تلاش کرو|تلاش کریں|سرچ کرو)|ويې لټوه|ڳوليو)(?=$|[\s:：,])',
+  caseSensitive: false,
+  unicode: true,
+).hasMatch(text.trim());
+
+enum AssistantSearchStatus {
+  grounded('grounded'),
+  unverified('unverified'),
+  needsTopic('needs_topic');
+
+  const AssistantSearchStatus(this.wire);
+  final String wire;
+
+  static AssistantSearchStatus? fromWire(Object? value) => switch (value) {
+    'grounded' => grounded,
+    'unverified' => unverified,
+    'needs_topic' => needsTopic,
+    _ => null,
+  };
+}
+
+@immutable
+class AssistantSource {
+  const AssistantSource._(this.title, this.url);
+  final String title;
+  final Uri url;
+
+  static List<AssistantSource> parseList(Object? value) {
+    if (value is! List) return const [];
+    const allowed = [
+      'dra.gov.pk',
+      'nih.org.pk',
+      'nhsrc.gov.pk',
+      'who.int',
+      'nhs.uk',
+      'fda.gov',
+      'medlineplus.gov',
+      'nih.gov',
+      'cdc.gov',
+      'ema.europa.eu',
+      'vertexaisearch.cloud.google.com',
+      'grounding-api-redirect.cloud.google.com',
+    ];
+    final sources = <AssistantSource>[];
+    final seen = <Uri>{};
+    for (final item in value.take(10)) {
+      if (item is! Map || item['url'] is! String || item['title'] is! String) {
+        continue;
+      }
+      final title = (item['title'] as String).trim();
+      final rawUrl = item['url'] as String;
+      if (title.isEmpty || title.length > 90 || rawUrl.length > 4096) continue;
+      final uri = Uri.tryParse(rawUrl);
+      if (uri == null ||
+          uri.scheme != 'https' ||
+          uri.userInfo.isNotEmpty ||
+          uri.hasPort ||
+          !allowed.any(
+            (host) => uri.host == host || uri.host.endsWith('.$host'),
+          ) ||
+          !seen.add(uri)) {
+        continue;
+      }
+      sources.add(AssistantSource._(title, uri));
+      if (sources.length == 3) break;
+    }
+    return List.unmodifiable(sources);
+  }
+
+  Map<String, String> toMap() => {'title': title, 'url': url.toString()};
+}
+
+String assistantUnverifiedLookup(String language) => switch (language) {
+  'ur' => 'میں اس تلاش کا نتیجہ قابلِ اعتماد ذرائع سے تصدیق نہیں کر سکا۔',
+  'ur-Latn' =>
+    'Main is search ka nateeja bharosemand sources se verify nahi kar saka.',
+  'ps' => 'ما د دې لټون پایله له باوري سرچینو نه شوه تاییدولای.',
+  'pa' => 'میں ایس تلاش دا نتیجہ بھروسے جوگ ذرائع توں پکا نہیں کر سکیا۔',
+  'sd' => 'مان هن ڳولا جي نتيجي جي ڀروسي وارن ذريعن مان تصديق نه ڪري سگهيس.',
+  'hi' => 'मैं भरोसेमंद स्रोतों से इस खोज की पुष्टि नहीं कर सका।',
+  _ => 'I couldn’t verify this search with reliable sources.',
+};
+
+String assistantUnavailable(String language) => switch (language) {
+  'ur' => 'Hecwa AI ابھی جواب نہیں دے سکا۔ براہ کرم دوبارہ کوشش کریں۔',
+  'ur-Latn' => 'Hecwa AI abhi jawab nahi de saka. Dobara koshish karein.',
+  'ps' => 'Hecwa AI اوس ځواب نه شي ورکولای. بیا هڅه وکړئ.',
+  'pa' => 'Hecwa AI ہن جواب نہیں دے سکیا۔ فیر کوشش کرو۔',
+  'sd' => 'Hecwa AI هينئر جواب نه ڏئي سگهيو. ٻيهر ڪوشش ڪريو.',
+  'hi' => 'Hecwa AI अभी जवाब नहीं दे सका। कृपया फिर कोशिश करें।',
+  _ => 'Hecwa AI couldn’t answer right now. Please try again.',
+};
+
 @immutable
 class AssistantMessage {
   const AssistantMessage({
@@ -343,6 +443,8 @@ class AssistantMessage {
     this.engineMode =
         'cloud_gemini', // 'cloud_gemini' | 'offline_gemma' | 'offline_sqlite'
     this.vitalLogged,
+    this.searchSources = const [],
+    this.searchStatus,
     this.careNavigation,
     this.emergencyPlaces = const [],
     this.trace = const [],
@@ -366,6 +468,8 @@ class AssistantMessage {
   final bool offTopicDeclined;
   final String engineMode;
   final VitalLoggedSummary? vitalLogged;
+  final List<AssistantSource> searchSources;
+  final AssistantSearchStatus? searchStatus;
   final CareNavigationData? careNavigation;
   final List<NearbyPlaceItem> emergencyPlaces;
   final List<AgentTraceEntry> trace;
@@ -391,6 +495,8 @@ class AssistantMessage {
     offTopicDeclined: offTopicDeclined,
     engineMode: engineMode,
     vitalLogged: vitalLogged,
+    searchSources: searchSources,
+    searchStatus: searchStatus,
     careNavigation: careNavigation,
     emergencyPlaces: emergencyPlaces,
     trace: trace,
@@ -421,12 +527,12 @@ class AssistantMessage {
     'isEmergency': isEmergency,
     'offTopicDeclined': offTopicDeclined,
     if (vitalLogged != null) 'vitalLogged': vitalLogged!.toMap(),
+    if (searchStatus != null) 'searchStatus': searchStatus!.wire,
+    if (searchSources.isNotEmpty)
+      'searchSources': searchSources.take(3).map((s) => s.toMap()).toList(),
     if (careNavigation != null) 'careNavigation': careNavigation!.toMap(),
     if (emergencyPlaces.isNotEmpty)
-      'emergencyPlaces': emergencyPlaces
-          .take(5)
-          .map((p) => p.toMap())
-          .toList(),
+      'emergencyPlaces': emergencyPlaces.take(5).map((p) => p.toMap()).toList(),
     if (trace.isNotEmpty)
       'trace': trace.take(15).map((t) => t.toMap()).toList(),
   };
@@ -440,7 +546,9 @@ class AssistantMessage {
     final rawTs = map['timestamp'];
     final ts = rawTs is int
         ? rawTs
-        : (rawTs is num ? rawTs.toInt() : DateTime.now().millisecondsSinceEpoch);
+        : (rawTs is num
+              ? rawTs.toInt()
+              : DateTime.now().millisecondsSinceEpoch);
     final rawPlaces = map['emergencyPlaces'];
     final rawTrace = map['trace'];
     return AssistantMessage(
@@ -454,6 +562,12 @@ class AssistantMessage {
       vitalLogged: map['vitalLogged'] is Map
           ? VitalLoggedSummary.fromMap(asMap(map['vitalLogged']))
           : null,
+      searchStatus: AssistantSearchStatus.fromWire(map['searchStatus']),
+      searchSources:
+          AssistantSearchStatus.fromWire(map['searchStatus']) ==
+              AssistantSearchStatus.grounded
+          ? AssistantSource.parseList(map['searchSources'])
+          : const [],
       careNavigation: map['careNavigation'] is Map
           ? CareNavigationData.fromMap(asMap(map['careNavigation']))
           : null,

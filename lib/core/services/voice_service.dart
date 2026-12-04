@@ -13,7 +13,9 @@ import 'voice_disk_cache.dart';
 /// Maps Hecwa language codes to standard BCP-47 speech/TTS locale identifiers.
 String speechLocale(String language) => switch (language) {
   'ur' || 'ur-Latn' => 'ur-PK',
-  'ps' => 'ps-AF',
+  'ps' => 'ps-PK',
+  'pa' => 'pa-PK',
+  'sd' => 'sd-PK',
   'hi' => 'hi-IN',
   _ => 'en-US',
 };
@@ -170,7 +172,9 @@ class VoiceServiceNotifier extends Notifier<VoicePlaybackState> {
           }
         }
         if (wavBytes == null) {
-          final functions = FirebaseFunctions.instanceFor(region: 'us-central1');
+          final functions = FirebaseFunctions.instanceFor(
+            region: 'us-central1',
+          );
           final callable = functions.httpsCallable(
             'synthesizeSpeech',
             options: HttpsCallableOptions(timeout: const Duration(seconds: 8)),
@@ -220,7 +224,8 @@ class VoiceServiceNotifier extends Notifier<VoicePlaybackState> {
         state = VoicePlaybackState(
           status: VoiceStatus.error,
           activeId: id,
-          errorMessage: 'Voice playback is unavailable on this device right now.',
+          errorMessage:
+              'Voice playback is unavailable on this device right now.',
         );
       }
     } catch (_) {

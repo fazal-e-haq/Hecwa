@@ -159,24 +159,6 @@ class HecwaAgentToolkit {
         optionalParameters: const ['candidateMedicine', 'memberName'],
       ),
       FunctionDeclaration(
-        'add_medication_reminder',
-        'Add a medicine and daily schedule reminder (Subah/Dopahar/Raat) into the user\'s Medicine Tracker and schedule Android alerts, after running a safety check.',
-        parameters: {
-          'brand': Schema.string(description: 'Medicine brand or name, e.g. "Panadol", "Glucophage", "Norvasc".'),
-          'salt': Schema.string(description: 'Active salt/generic name, e.g. "Paracetamol", "Metformin", "Amlodipine".'),
-          'strength': Schema.string(description: 'Strength such as "500mg", "5mg", "20mg".'),
-          'doseCode': Schema.string(description: 'Pakistani dosage shorthand: "OD", "BD", "TDS", "1+0+1", "1+1+1", "0+0+1", or "SOS".'),
-          'withFood': Schema.enumString(
-            enumValues: const ['after_food', 'before_food', 'anytime'],
-            description: 'Meal timing instruction.',
-          ),
-          'memberName': Schema.string(
-            description: 'Optional family member name/relation; omit for active profile.',
-          ),
-        },
-        optionalParameters: const ['salt', 'strength', 'doseCode', 'withFood', 'memberName'],
-      ),
-      FunctionDeclaration(
         'mark_dose_status',
         'Mark a scheduled medicine dose for today as taken or skipped in Medicine Tracker.',
         parameters: {
@@ -318,13 +300,12 @@ class HecwaAgentToolkit {
             languageCode: languageCode,
           );
         case 'add_medication_reminder':
-          return await _addMedicationReminder(
-            target: target,
-            brand: (args['brand'] ?? '').toString().trim(),
-            salt: (args['salt'] ?? '').toString().trim(),
-            strength: (args['strength'] ?? '').toString().trim(),
-            doseCode: (args['doseCode'] ?? 'OD').toString().trim(),
-            withFood: (args['withFood'] ?? 'after_food').toString().trim(),
+          return const AgentToolExecutionResult(
+            toolName: 'add_medication_reminder',
+            ok: false,
+            responseMap: {'ok': false, 'requiresUserReview': true},
+            humanSummary:
+                'Nothing was added. Open the Tracker review in typed chat to confirm the medicine and its schedule.',
           );
         case 'mark_dose_status':
           return await _markDoseStatus(
@@ -798,77 +779,6 @@ class HecwaAgentToolkit {
                 .map((i) => {'title': i.title, 'detail': i.detail})
                 .toList(),
           },
-      },
-    );
-  }
-
-  // ── Tool 5: add_medication_reminder ────────────────────────────────────────
-  Future<AgentToolExecutionResult> _addMedicationReminder({
-    required FamilyProfile target,
-    required String brand,
-    required String salt,
-    required String strength,
-    required String doseCode,
-    required String withFood,
-  }) async {
-    if (brand.isEmpty) {
-      return const AgentToolExecutionResult(
-        toolName: 'add_medication_reminder',
-        ok: false,
-        responseMap: {'ok': false, 'error': 'brand is required'},
-        humanSummary: 'Please specify the medicine name to add to your Tracker.',
-      );
-    }
-
-    final existingMeds = await _localDb.getMedications(target.id);
-    final audit = await _safetyEngine.auditPrescription(
-      newMeds: [(brand: brand, salt: salt, strength: strength)],
-      profile: target,
-      activeMedications: existingMeds,
-    );
-
-    final parsed = ClinicalSafetyEngine.parseDoseCode(
-      doseCode.isEmpty ? 'OD' : doseCode,
-    );
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final med = MedicationRecord(
-      id: HecwaId.prefixed('med_ai'),
-      profileId: target.id,
-      brand: brand,
-      salt: salt.isNotEmpty ? salt : brand,
-      strength: strength,
-      form: 'tablet',
-      doseCode: doseCode.isEmpty ? 'OD' : doseCode.toUpperCase(),
-      times: parsed.times,
-      withFood: const {'after_food', 'before_food', 'anytime'}.contains(withFood)
-          ? withFood
-          : 'after_food',
-      startDate: now,
-      stock: 30,
-      updatedAt: now,
-    );
-
-    await _syncService.saveMedication(med, profileName: target.name);
-    final firstName = target.name.split(' ').first;
-    final safetyNote = audit.issues.isNotEmpty
-        ? '\nSafety flag to check with your doctor: ${audit.issues.first.title} — ${audit.issues.first.detail}'
-        : '';
-
-    return AgentToolExecutionResult(
-      toolName: 'add_medication_reminder',
-      ok: true,
-      actionBadge: 'Added ${med.brand} to Medicine Tracker',
-      mutatedMedications: true,
-      humanSummary:
-          'Added ${med.brand}${med.strength.isNotEmpty ? ' ${med.strength}' : ''} (${med.doseCode} · ${med.times.join(', ')}) to $firstName\'s Medicine Tracker and scheduled reminders.$safetyNote',
-      responseMap: {
-        'ok': true,
-        'brand': med.brand,
-        'salt': med.salt,
-        'strength': med.strength,
-        'times': med.times,
-        'safetyOverall': audit.overallLevel,
-        'safetyFlags': audit.issues.map((i) => i.title).toList(),
       },
     );
   }

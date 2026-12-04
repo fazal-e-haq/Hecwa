@@ -618,7 +618,9 @@ service cloud.firestore {
                'vitalLogged',
                'careNavigation',
                'emergencyPlaces',
-               'trace'
+               'trace',
+               'searchStatus',
+               'searchSources'
              ]) &&
              hasRequiredFields(['role', 'text', 'timestamp']) &&
              isValidOptionalId(data, 'id', messageId) &&
@@ -641,7 +643,10 @@ service cloud.firestore {
              isValidOptionalMap(data, 'vitalLogged', 10) &&
              isValidOptionalMap(data, 'careNavigation', 10) &&
              isValidOptionalList(data, 'emergencyPlaces', 10) &&
-             isValidOptionalList(data, 'trace', 25);
+             isValidOptionalList(data, 'trace', 25) &&
+             (isAbsentOrNull(data, 'searchStatus') ||
+              data.searchStatus in ['grounded', 'unverified', 'needs_topic']) &&
+             isValidOptionalList(data, 'searchSources', 3);
     }
 
     // 9. Intelligent Health Memory Validator: users/{uid}/profiles/{profileId}/memories/{memoryId}

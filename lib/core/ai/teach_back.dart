@@ -423,7 +423,7 @@ const _phrases = <HecwaLanguage, _Phrases>{
 class TeachBackPrompts {
   TeachBackPrompts(this.language);
   final HecwaLanguage language;
-  _Phrases get _copy => _phrases[language]!;
+  _Phrases get _copy => _phrases[language] ?? _phrases[HecwaLanguage.english]!;
   String get example => _copy.example;
   String get pharmacist => _copy.pharmacist;
   String get unsupported => _copy.unsupported;
