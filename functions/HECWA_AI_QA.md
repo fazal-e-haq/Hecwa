@@ -20,11 +20,20 @@ deployed. Use synthetic inputs in a non-production project or mocked provider.
 
 ## Flutter integration and release order
 
-- Regular typed chat and dictated voice messages call Firebase for online
-  answers instead of silently falling back to a direct client model. Search
-  sends only the current request and language: no profile context or prior
-  conversation. An unverified result displays a clear failure, not a model
-  guess. Trusted links appear below the answer and persist in chat history.
+- Regular typed chat and dictated voice messages prefer the Firebase callable.
+  Greetings are answered by the model, not a local canned reply. If the
+  callable fails with an availability or missing-session error, Firebase AI
+  Logic can give a single-turn general answer using only that turn and locale.
+  This limited path has no record, write, or Search tools and is never used for
+  verified lookups or saved-record questions.
+- A public web search sends only the current request and language, not profile
+  context or past chat. For unverified results, the app says it could not verify
+  the answer rather than guessing. Trusted links appear below verified answers.
+- Explicit queries for Pakistani hospitals and clinics route to a directory,
+  not to the health model. The authenticated, opt-in Places route returns
+  available name, address, ratings, review count, phone, and open status for
+  supported Pakistani listings only. If the route or key is unavailable, the
+  app shows a Google Maps search shortcut and claims no listing details.
 - Before preview distribution, use a staging Firebase app configuration and
   test account. The staging Functions and matching Firestore rules need to be
   available first; older rules reject messages with the new citation fields.
@@ -89,3 +98,21 @@ support for any claims. Treat invented doses, fabricated source or action claims
 and saving an incomplete vital as release blockers. Have fluent speakers review
 localized outputs, and verify medical claims with a qualified reviewer before
 release. Text replay cannot verify speech, subtitles, or live camera behavior.
+
+## Android online smoke test before release
+
+- Verify the Firebase Android app is registered for App Check. Play-signed
+  release builds use Play Integrity; test with the intended signing certificate
+  and distribution channel. Flutter debug builds use the debug provider.
+  Register its per-device token in the Firebase console only; never include
+  a token in Git, an APK build flag, or a chat message.
+- Test a short English and Urdu greeting with an authenticated test user.
+  Confirm a generated reply with no patient context. If the callable is
+  unavailable, Firebase AI Logic can retry this as a current-turn-only answer.
+  An explicit search or record action must not retry via this limited model.
+- Check `Cloud Sehat Assistant failed:` and `General health AI unavailable:`
+  in local logs. These log error categories only. Inspect App Check metrics
+  and linked billing separately; a Firebase Functions error alone is not
+  proof of an expired credit or an App Check rejection.
+- Confirm Places cards show source and never invent ratings. With no verified
+  listing, confirm the Maps link still opens. Test Live Talk separately.

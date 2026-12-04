@@ -2,7 +2,11 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
+
 import '../ai/assistant_models.dart';
+import 'pakistan_care_lookup.dart';
+
+export 'pakistan_care_lookup.dart';
 
 /// Result returned by [PlacesService.findNearbyCare].
 @immutable
@@ -22,12 +26,19 @@ class NearbyCareResult {
 /// Pakistani city name) and calls our deployed `findNearbyCare` Cloud Function v2
 /// proxy (Tool 9) so the Google Places API key never ships in client builds.
 class PlacesService {
-  PlacesService({FirebaseFunctions? functions}) : _functionsOverride = functions;
+  PlacesService({
+    FirebaseFunctions? functions,
+    Future<Object?> Function(Map<String, Object?>)? directoryRequest,
+  }) : this._(functions, directoryRequest);
+
+  PlacesService._(this._functionsOverride, this._directoryRequest);
 
   final FirebaseFunctions? _functionsOverride;
+  final Future<Object?> Function(Map<String, Object?>)? _directoryRequest;
 
   FirebaseFunctions get _functions =>
-      _functionsOverride ?? FirebaseFunctions.instanceFor(region: 'us-central1');
+      _functionsOverride ??
+      FirebaseFunctions.instanceFor(region: 'us-central1');
 
   /// Best-effort GPS lookup that NEVER throws or hangs on denied permissions or Web.
   Future<({double lat, double lng})?> tryGetCurrentCoordinates() async {
@@ -84,11 +95,142 @@ class PlacesService {
           address: lat != null && lng != null
               ? 'Current GPS location (${lat.toStringAsFixed(3)}, ${lng.toStringAsFixed(3)})'
               : city,
-          openNow: true,
           mapsUrl: url,
         ),
       ],
     );
+  }
+
+  /// Names and cities are isolated from chat before calling this method. GPS is
+  /// requested only when the user asks for nearby results; city lookups need none.
+  Future<NearbyCareResult> lookupPakistanCare(
+    PakistanCareLookup request, {
+    required bool isOnline,
+  }) async {
+    final coords = isOnline && request.nearMe
+        ? await tryGetCurrentCoordinates()
+        : null;
+    final compactQuery = request.query.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final mapsQuery = request.nearMe ? '$compactQuery near me' : compactQuery;
+    final url = Uri.https('www.google.com', '/maps/search/', {
+      'api': '1',
+      'query': mapsQuery,
+    });
+    final fallback = NearbyCareResult(
+      source: 'maps_deep_link_fallback',
+      query: mapsQuery,
+      places: [
+        NearbyPlaceItem(
+          name: 'Search this on Google Maps',
+          address: mapsQuery,
+          mapsUrl: url.toString(),
+        ),
+      ],
+    );
+    if (!isOnline || (request.nearMe && coords == null)) return fallback;
+
+    try {
+      final keyword = request.publicKeyword.replaceFirst(
+        RegExp(r'\s+(?:hospital|clinic)$', caseSensitive: false),
+        '',
+      );
+      final payload = <String, Object?>{
+        // Older deployed callable uses facilityType and specialistKeyword.
+        'facilityType': request.facilityType,
+        'specialistKeyword': keyword,
+        'city': request.city.isEmpty ? 'Pakistan' : '${request.city} Pakistan',
+        'openNow': false,
+        // Redesigned callable reads only these bounded public lookup fields.
+        'lookupMode': 'pakistan_directory',
+        'publicKeyword': request.publicKeyword,
+        'publicCity': request.city,
+        if (coords != null) 'lat': coords.lat,
+        if (coords != null) 'lng': coords.lng,
+      };
+      final raw = _directoryRequest != null
+          ? await _directoryRequest(payload)
+          : (await _functions
+                    .httpsCallable(
+                      'findNearbyCare',
+                      options: HttpsCallableOptions(
+                        timeout: const Duration(seconds: 12),
+                      ),
+                    )
+                    .call<dynamic>(payload))
+                .data;
+      if (raw is! Map || raw['source'] != 'google_places_v1') return fallback;
+      final browserListings = raw['places'];
+      if (browserListings is! List) return fallback;
+
+      // Older deployed versions lack country metadata. Accept their real Maps
+      // listings only when the address itself verifies the country.
+      final places = <NearbyPlaceItem>[];
+      for (final item in browserListings.whereType<Map>().take(5)) {
+        final country = item['countryCode'];
+        final address = item['address'];
+        if (country != 'PK' &&
+            !(country == null &&
+                address is String &&
+                RegExp(
+                  r'(^|[, ])Pakistan\s*$',
+                  caseSensitive: false,
+                ).hasMatch(address))) {
+          continue;
+        }
+        final name = item['name'];
+        final maps = item['mapsUrl'];
+        if (name is! String ||
+            name.trim().isEmpty ||
+            name == 'Medical Facility' ||
+            maps is! String ||
+            !_isGoogleMapsLink(maps)) {
+          continue;
+        }
+        final rating = item['rating'];
+        final count = item['ratingCount'] ?? item['userRatingCount'];
+        places.add(
+          NearbyPlaceItem(
+            name: name,
+            address: address is String ? address : '',
+            mapsUrl: maps,
+            openNow: item['openNow'] is bool ? item['openNow'] as bool : null,
+            rating: rating is num && rating >= 1 && rating <= 5
+                ? rating.toDouble()
+                : null,
+            userRatingCount: count is num && count.isFinite && count > 0
+                ? count.toInt()
+                : 0,
+            phone: item['phone'] is String ? item['phone'] as String : '',
+          ),
+        );
+        if (places.length == 3) break;
+      }
+      if (places.isNotEmpty) {
+        return NearbyCareResult(
+          source: 'google_places_v1',
+          query: mapsQuery,
+          places: places,
+        );
+      }
+    } catch (_) {
+      debugPrint('Pakistan care listings unavailable; offering Google Maps.');
+    }
+    return fallback;
+  }
+
+  static bool _isGoogleMapsLink(String value) {
+    final uri = Uri.tryParse(value);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasPort) {
+      return false;
+    }
+    if (uri.host == 'maps.google.com' || uri.host == 'maps.app.goo.gl') {
+      return true;
+    }
+    return uri.host == 'www.google.com' &&
+        (uri.path == '/maps' || uri.path.startsWith('/maps/'));
   }
 
   /// Tool 9: `find_nearby_care` — fetches up to 3 closest open facilities via

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hecwa/core/ai/ai_agent_router.dart';
 import 'package:hecwa/core/ai/assistant_models.dart';
@@ -356,6 +357,156 @@ void main() {
         expect(result.vitalLogged, isNull);
       },
     );
+
+    test(
+      'a greeting is answered online without reading or sending a profile',
+      () async {
+        Map<String, dynamic>? sent;
+        final router = AiAgentRouter(
+          localDb: db,
+          syncService: sync,
+          placesService: PlacesService(),
+          chatRequest: (payload) async {
+            sent = payload;
+            return {'reply': 'Response generated for this greeting.'};
+          },
+        );
+        final result = await router.sendMessage(
+          message: 'hi',
+          profile: patient,
+          languageCode: 'ur',
+          history: const [],
+          isOnline: true,
+        );
+        expect(sent, {'message': 'hi', 'language': 'ur'});
+        expect(result.text, 'Response generated for this greeting.');
+      },
+    );
+
+    test('a Firebase 500 can fall back to a general answer without patient data or tools', () async {
+      final calls = <(String, String)>[];
+      final router = AiAgentRouter(
+        localDb: db,
+        syncService: sync,
+        placesService: PlacesService(),
+        chatRequest: (_) async => throw FirebaseFunctionsException(
+          code: 'internal',
+          message: 'Synthetic server error',
+        ),
+        generalAnswerRequest: (message, language) async {
+          calls.add((message, language));
+          return 'A generated general health answer.';
+        },
+      );
+      final result = await router.sendMessage(
+        message: 'How can I improve my sleep?',
+        profile: patient,
+        languageCode: 'en',
+        history: const [
+          AssistantMessage(
+            id: 'old',
+            role: 'user',
+            text: 'private history',
+            timestamp: 1,
+          ),
+        ],
+        isOnline: true,
+      );
+      expect(calls, [('How can I improve my sleep?', 'en')]);
+      expect(result.text, 'A generated general health answer.');
+      expect(result.vitalLogged, isNull);
+      expect(result.searchSources, isEmpty);
+    });
+
+    test('searches and saved-health questions never degrade to an unsourced answer', () async {
+      var fallbackCalls = 0;
+      final router = AiAgentRouter(
+        localDb: db,
+        syncService: sync,
+        placesService: PlacesService(),
+        chatRequest: (_) async => throw FirebaseFunctionsException(
+          code: 'internal',
+          message: 'Synthetic server error',
+        ),
+        generalAnswerRequest: (_, _) async {
+          fallbackCalls++;
+          return 'Unexpected fallback';
+        },
+      );
+      final search = await router.sendMessage(
+        message: 'Search for safe sleep habits',
+        profile: patient,
+        languageCode: 'en',
+        history: const [],
+        isOnline: true,
+      );
+      expect(search.searchStatus, AssistantSearchStatus.unverified);
+      final saved = await router.sendMessage(
+        message: 'What is my latest BP reading?',
+        profile: patient,
+        languageCode: 'en',
+        history: const [],
+        isOnline: true,
+      );
+      expect(saved.text, assistantUnavailable('en'));
+      expect(fallbackCalls, 0);
+    });
+
+    test('a city hospital query returns sourced ratings, but does not cache the listing', () async {
+      var chatCalls = 0;
+      Map<String, Object?>? sent;
+      final router = AiAgentRouter(
+        localDb: db,
+        syncService: sync,
+        placesService: PlacesService(
+          directoryRequest: (request) async {
+            sent = request;
+            return {
+              'source': 'google_places_v1',
+              'places': [
+                {
+                  'countryCode': 'PK',
+                  'name': 'Example Hospital',
+                  'address': 'Lahore, Pakistan',
+                  'mapsUrl': 'https://www.google.com/maps/place/Example',
+                  'rating': 4.2,
+                  'userRatingCount': 83,
+                  'phone': 'Example number',
+                },
+              ],
+            };
+          },
+        ),
+        chatRequest: (_) async {
+          chatCalls++;
+          return {};
+        },
+      );
+      final reply = await router.sendMessage(
+        message: 'show me hospitals in Lahore',
+        profile: patient,
+        languageCode: 'en',
+        isOnline: true,
+        history: const [
+          AssistantMessage(
+            id: 'old',
+            role: 'user',
+            text: 'private history',
+            timestamp: 1,
+          ),
+        ],
+      );
+      expect(chatCalls, 0);
+      expect(sent?['publicCity'], 'Lahore');
+      expect(sent?.keys, isNot(contains('history')));
+      expect(sent?.keys, isNot(contains('profileId')));
+      expect(reply.careNavigation?.nearbyPlaces.single.rating, 4.2);
+      expect(reply.careNavigation?.nearbyPlaces.single.userRatingCount, 83);
+      final saved = AssistantMessage.fromStorageMap(reply.toStorageMap());
+      expect(saved.careNavigation?.placesSource, 'maps_deep_link_fallback');
+      expect(saved.careNavigation?.nearbyPlaces.single.rating, isNull);
+      expect(saved.careNavigation?.nearbyPlaces.single.phone, isEmpty);
+    });
 
     test('ordinary questions use Firebase and errors do not trigger a second model', () async {
       var calls = 0;

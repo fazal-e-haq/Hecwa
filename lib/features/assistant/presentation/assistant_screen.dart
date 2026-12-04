@@ -1738,6 +1738,8 @@ class _CareNavigationCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = context.isDark;
     final primary = context.colors.primary;
+    final directory = care.directoryLookup;
+    final verified = care.placesSource == 'google_places_v1';
 
     return Padding(
       padding: const EdgeInsets.only(left: 34),
@@ -1750,7 +1752,9 @@ class _CareNavigationCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             AppText(
-              'Suggested Specialist: ${care.specialistType}',
+              directory
+                  ? care.specialistType
+                  : 'Suggested Specialist: ${care.specialistType}',
               variant: AppTextVariant.titleSmall,
               fontWeight: FontWeight.w700,
               color: primary,
@@ -1783,6 +1787,12 @@ class _CareNavigationCard extends StatelessWidget {
             ],
             if (care.nearbyPlaces.isNotEmpty) ...[
               const SizedBox(height: 12),
+              if (directory && verified)
+                AppText(
+                  'Google Maps listings · User reviews aren’t a measure of care quality.',
+                  variant: AppTextVariant.bodySmall,
+                  color: context.colors.onSurfaceVariant,
+                ),
               for (final place in care.nearbyPlaces.take(3))
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
@@ -1807,6 +1817,27 @@ class _CareNavigationCard extends StatelessWidget {
                                   place.address,
                                   variant: AppTextVariant.bodySmall,
                                   color: context.colors.onSurfaceVariant,
+                                ),
+                              if (verified &&
+                                  place.rating != null &&
+                                  place.rating! > 0 &&
+                                  place.rating! <= 5)
+                                AppText(
+                                  '${place.rating!.toStringAsFixed(1)}/5 on Google Maps'
+                                  '${place.userRatingCount > 0 ? ' · ${place.userRatingCount} reviews' : ''}',
+                                  variant: AppTextVariant.bodySmall,
+                                ),
+                              if (verified && place.openNow != null)
+                                AppText(
+                                  place.openNow!
+                                      ? 'Listed as open now'
+                                      : 'Listed as closed now',
+                                  variant: AppTextVariant.bodySmall,
+                                ),
+                              if (verified && place.phone.isNotEmpty)
+                                AppText(
+                                  place.phone,
+                                  variant: AppTextVariant.bodySmall,
                                 ),
                             ],
                           ),
