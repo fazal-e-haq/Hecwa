@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,6 +16,7 @@ import '../../../core/theme/hecwa_colors.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/reminder_time_picker.dart';
 import '../../../core/widgets/hecwa_illustration.dart';
+import 'add_dose_sheet.dart';
 
 /// Screen 6 — Complete Medicine Tracker with 7-day interactive calendar strip,
 /// adherence ring & streak, Subah/Dopahar/Raat dose logging, exact Android test
@@ -30,6 +30,17 @@ class TrackerScreen extends ConsumerStatefulWidget {
 
 class _TrackerScreenState extends ConsumerState<TrackerScreen> {
   int _selectedDayOffset = 0;
+
+  Future<void> _openAddDose(FamilyProfile? profile) async {
+    if (profile == null) {
+      AppSnackBar.show(context, 'Add a family profile before scheduling a dose.');
+      return;
+    }
+    await AppBottomSheet.show<bool>(
+      context: context,
+      builder: (_) => AddDoseSheet(profile: profile),
+    );
+  }
 
   Future<void> _setDoseStatus(
     ScheduledDoseSlot slot,
@@ -85,7 +96,7 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
           final tokens = ctx.hecwaColors;
           return AppBottomSheet(
             title: '${med.brand} ${med.strength}',
-            subtitle: '${med.salt} · ${med.doseCode}',
+            subtitle: '${med.form} · ${med.doseCode}',
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -286,8 +297,12 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
                 const SizedBox(height: 2),
                 AppText(
                   slot.isSkipped
-                      ? 'Skipped · ${slot.medication.salt}'
-                      : '${slot.medication.salt} · ${slot.medication.withFood.replaceAll('_', ' ')}',
+                      ? 'Skipped · ${slot.medication.doseCode}'
+                      : [
+                          slot.medication.doseCode,
+                          if (slot.medication.withFood != 'anytime')
+                            slot.medication.withFood.replaceAll('_', ' '),
+                        ].join(' · '),
                   variant: AppTextVariant.bodySmall,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -345,7 +360,7 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
     ColorScheme colors,
     HecwaColors tokens,
   ) {
-    final lowStock = med.stock <= 7;
+    final lowStock = med.stock > 0 && med.stock <= 7;
     return InkWell(
       onTap: () => _openEditMedicationSheet(med, activeProfile),
       child: Padding(
@@ -363,7 +378,9 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
                 shape: BoxShape.circle,
               ),
               child: Icon(
-                LucideIcons.pill,
+                med.form.toLowerCase().contains('drip')
+                    ? LucideIcons.droplets
+                    : LucideIcons.pill,
                 size: 18,
                 color: med.active ? colors.primary : tokens.textMuted,
               ),
@@ -382,7 +399,7 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
                   ),
                   const SizedBox(height: 2),
                   AppText(
-                    '${med.salt} · ${med.times.map(formatDoseTime).join(', ')}',
+                    '${med.form} · ${med.times.map(formatDoseTime).join(', ')}',
                     variant: AppTextVariant.bodySmall,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -390,7 +407,9 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
                   ),
                   const SizedBox(height: 3),
                   AppText(
-                    lowStock
+                    med.stock == 0
+                        ? med.doseCode
+                        : lowStock
                         ? 'Refill soon · ${med.stock} left'
                         : '${med.stock} units left${med.estimatedPkrSavings > 0 ? ' · Save Rs. ${med.estimatedPkrSavings}' : ''}',
                     variant: AppTextVariant.labelSmall,
@@ -443,7 +462,14 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
           : l10n.t('nav_tracker'),
       selectedNavIndex: 1,
       scrollable: medsAsync.hasValue,
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
       actions: [
+        AppIconButton(
+          tooltip: 'Add dose',
+          onPressed: () => _openAddDose(activeProfile),
+          icon: LucideIcons.plus,
+          color: colors.primary,
+        ),
         if (ref.watch(notificationServiceProvider).isSupportedPlatform &&
             (medsAsync.valueOrNull?.any((m) => m.active) ?? false))
           AppIconButton(
@@ -509,21 +535,21 @@ class _TrackerScreenState extends ConsumerState<TrackerScreen> {
                           ),
                           const SizedBox(height: 16),
                           const AppText(
-                            'No medications scheduled yet',
+                            'No doses scheduled yet',
                             variant: AppTextVariant.titleLarge,
                             textAlign: TextAlign.center,
                           ),
                           const SizedBox(height: 6),
                           const AppText(
-                            'Scan a prescription to review and confirm Subah, Dopahar & Raat reminders.',
+                            'Add a medicine, drip, or other treatment with its dose and reminder times.',
                             variant: AppTextVariant.bodyMedium,
                             textAlign: TextAlign.center,
                           ),
                           const SizedBox(height: 18),
                           AppButton.primary(
-                            onPressed: () => context.go('/scan'),
-                            icon: LucideIcons.scanLine,
-                            label: 'Scan report',
+                            onPressed: () => _openAddDose(activeProfile),
+                            icon: LucideIcons.plus,
+                            label: 'Add a dose',
                           ),
                         ],
                       ),

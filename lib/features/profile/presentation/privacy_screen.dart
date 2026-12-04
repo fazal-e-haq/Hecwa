@@ -38,10 +38,7 @@ class PrivacyScreen extends ConsumerWidget {
                   elevated: false,
                   showBorder: false,
                   gradient: LinearGradient(
-                    colors: [
-                      context.colors.primary,
-                      tokens.primaryGradientEnd,
-                    ],
+                    colors: [context.colors.primary, tokens.primaryGradientEnd],
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -77,7 +74,10 @@ class PrivacyScreen extends ConsumerWidget {
                 onAction: () async {
                   await ref.read(clearAssistantHistoryProvider)();
                   if (context.mounted) {
-                    AppSnackBar.success(context, l10n.t('privacy_chat_cleared'));
+                    AppSnackBar.success(
+                      context,
+                      l10n.t('privacy_chat_cleared'),
+                    );
                   }
                 },
               ),

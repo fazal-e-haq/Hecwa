@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:intl/intl.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
@@ -18,16 +18,9 @@ import '../../../core/theme/hecwa_colors.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/hecwa_illustration.dart';
 
-enum _ScanDocumentMode {
-  auto('auto', 'Auto', LucideIcons.scanLine),
-  prescription('prescription', 'Prescription', LucideIcons.fileText),
-  lab('lab', 'Lab Report', LucideIcons.flaskConical);
-
-  const _ScanDocumentMode(this.hint, this.label, this.icon);
-  final String hint;
-  final String label;
-  final IconData icon;
-}
+import '../../../core/ai/scan_analysis_models.dart';
+import '../../../core/services/voice_service.dart';
+import 'report_feedback.dart';
 
 /// Clean, distraction-free scanner hub for prescriptions and lab reports.
 class ScanHubScreen extends ConsumerStatefulWidget {
@@ -40,12 +33,12 @@ class ScanHubScreen extends ConsumerStatefulWidget {
 class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
   final ImagePicker _picker = ImagePicker();
 
-  _ScanDocumentMode _selectedMode = _ScanDocumentMode.auto;
+  DocumentAnalysisResult? _freshReport;
+  int _visibleReports = 10;
   bool _isAnalyzing = false;
   int _stageIndex = 0;
   String? _compressionInfo;
   String? _errorMessage;
-  String? _failedSampleAsset;
   Timer? _stageTimer;
 
   static const _agentStages = [
@@ -87,27 +80,22 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
   Future<void> _runScanPipeline({
     required Uint8List rawBytes,
     required String mimeType,
-    required String documentHint,
-    String? assetPath,
   }) async {
+    if (!mounted || _isAnalyzing) return;
     final isOnline = ref.read(connectivityOnlineProvider).valueOrNull ?? true;
     if (!isOnline) {
       setState(() {
-        _failedSampleAsset = assetPath;
-        _errorMessage = assetPath == null
-            ? 'Connect to the internet to scan a report.'
-            : 'You are offline — run the local safety audit on this sample instead.';
+        _errorMessage = 'Connect to the internet to scan a report.';
       });
       return;
     }
 
     final profile = await _ensureActiveProfile();
-    if (profile == null) return;
+    if (!mounted || profile == null || _isAnalyzing) return;
 
     setState(() {
       _isAnalyzing = true;
       _errorMessage = null;
-      _failedSampleAsset = null;
       _compressionInfo = null;
     });
     _startStageTicker();
@@ -127,7 +115,8 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
         }
       }
 
-      final languageCode = ref.read(appSettingsProvider).language.code;
+      if (!mounted) return;
+      final languageCode = ref.read(assistantLanguageProvider).code;
       final result = await ref
           .read(cloudAgentServiceProvider)
           .analyzeDocument(
@@ -135,10 +124,11 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
             mimeType: mimeType,
             profile: profile,
             languageCode: languageCode,
-            documentHint: documentHint,
-            imageAssetPath: assetPath,
+            documentHint: 'auto',
           );
 
+      if (!mounted || ref.read(activeProfileProvider)?.id != profile.id) return;
+      _freshReport = result;
       ref.read(latestScanResultProvider.notifier).state = result;
       ref.invalidate(activeProfileScansProvider);
       ref.invalidate(activeProfileVitalsProvider);
@@ -151,34 +141,13 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
     } catch (_) {
       if (mounted) {
         setState(() {
-          _failedSampleAsset = assetPath;
-          _errorMessage =
-              'Could not reach Cloud AI right now. Check your connection and try again.';
+          _errorMessage = 'Could not reach Cloud AI right now. Check your connection and try again.';
         });
       }
     } finally {
       _stageTimer?.cancel();
       if (mounted) setState(() => _isAnalyzing = false);
     }
-  }
-
-  Future<void> _runOfflineDemoAudit(String assetPath) async {
-    final profile = await _ensureActiveProfile();
-    if (profile == null) return;
-    final lang = ref.read(appSettingsProvider).language.code;
-    final result = await ref
-        .read(cloudAgentServiceProvider)
-        .runOfflineDemoSampleAudit(
-          assetPath: assetPath,
-          profile: profile,
-          languageCode: lang,
-        );
-    ref.read(latestScanResultProvider.notifier).state = result;
-    ref.invalidate(activeProfileScansProvider);
-    ref.invalidate(activeProfileVitalsProvider);
-    ref.invalidate(familyProfilesProvider);
-    ref.invalidate(unsyncedCountProvider);
-    if (mounted) context.push('/scan/result');
   }
 
   Future<void> _pickImage(ImageSource source) async {
@@ -190,11 +159,7 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
       );
       if (picked == null) return;
       final bytes = await picked.readAsBytes();
-      await _runScanPipeline(
-        rawBytes: bytes,
-        mimeType: 'image/jpeg',
-        documentHint: _selectedMode.hint,
-      );
+      await _runScanPipeline(rawBytes: bytes, mimeType: 'image/jpeg');
     } catch (_) {
       if (mounted) {
         setState(() => _errorMessage = 'Unable to access camera or gallery.');
@@ -218,23 +183,12 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
             : (file.extension?.toLowerCase() == 'png'
                   ? 'image/png'
                   : 'image/jpeg'),
-        documentHint: _selectedMode.hint,
       );
     } catch (_) {
       if (mounted) {
         setState(() => _errorMessage = 'Unable to read selected file.');
       }
     }
-  }
-
-  Future<void> _runSampleAsset(String assetPath, String hint) async {
-    final data = await rootBundle.load(assetPath);
-    await _runScanPipeline(
-      rawBytes: data.buffer.asUint8List(),
-      mimeType: 'image/jpeg',
-      documentHint: hint,
-      assetPath: assetPath,
-    );
   }
 
   @override
@@ -247,8 +201,20 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
   Widget build(BuildContext context) {
     final l10n = ref.watch(l10nProvider);
     final activeProfile = ref.watch(activeProfileProvider);
-    final latestResult = ref.watch(latestScanResultProvider);
-    final colors = context.colors;
+    final history = ref.watch(activeProfileScansProvider);
+    ref.listen(activeProfileProvider.select((p) => p?.id), (previous, next) {
+      if (previous != next) {
+        _visibleReports = 10;
+        _freshReport = null;
+        if (ref
+                .read(voiceServiceProvider)
+                .activeId
+                ?.startsWith('scan_summary_') ==
+            true) {
+          unawaited(ref.read(voiceServiceProvider.notifier).stop());
+        }
+      }
+    });
     final tokens = context.hecwaColors;
     final firstName = activeProfile?.name.trim().split(RegExp(r'\s+')).first;
 
@@ -264,15 +230,6 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
       },
       selectedNavIndex: null,
       scrollable: true,
-      actions: [
-        if (latestResult != null)
-          AppButton.text(
-            onPressed: () => context.push('/scan/result'),
-            icon: LucideIcons.history,
-            label: 'Last Result',
-            compact: true,
-          ),
-      ],
       body: Center(
         child: ConstrainedBox(
           constraints: BoxConstraints(
@@ -287,7 +244,7 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
                 children: [
                   const HecwaIllustration(
                     artwork: HecwaArtwork.scan,
-                    height: 152,
+                    height: 108,
                   ),
                   const SizedBox(height: 16),
                   AppText(
@@ -300,20 +257,12 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
                   ),
                   const SizedBox(height: 6),
                   AppText(
-                    firstName == null || firstName.isEmpty
-                        ? 'Place flat in bright light. Unclear handwriting is flagged before saving.'
-                        : 'Checks $firstName\'s medicines and allergies automatically. Unclear handwriting is flagged.',
+                    'Keep the full page in view and use good lighting.',
                     variant: AppTextVariant.bodyMedium,
                     textAlign: twoColumn ? TextAlign.start : TextAlign.center,
                     color: tokens.textSecondary,
                   ),
                   const SizedBox(height: 18),
-                  _DocumentModeSelector(
-                    selected: _selectedMode,
-                    disabled: _isAnalyzing,
-                    onSelected: (mode) => setState(() => _selectedMode = mode),
-                  ),
-                  const SizedBox(height: 16),
                   BouncyTap(
                     enabled: !_isAnalyzing,
                     child: AppButton.primary(
@@ -356,45 +305,57 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
                 ],
               );
 
-              final samplesSection = Column(
+              final reports = Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const AppText(
-                    'Try Sample Documents',
-                    variant: AppTextVariant.titleMedium,
-                    fontWeight: FontWeight.w700,
-                  ),
-                  const SizedBox(height: 10),
-                  AppCard(
-                    radius: 22,
-                    padding: EdgeInsets.zero,
-                    child: Column(
-                      children: [
-                        _CleanSampleListRow(
-                          assetPath: 'assets/demo_samples/sample_parchi_1.jpg',
-                          title: 'Al-Shifa Handwritten Parchi',
-                          subtitle:
-                              'Duplicate salt check, allergy warning & savings',
-                          disabled: _isAnalyzing,
-                          onTap: () => _runSampleAsset(
-                            'assets/demo_samples/sample_parchi_1.jpg',
-                            'prescription',
-                          ),
-                        ),
-                        const AppDivider(indent: 82, endIndent: 16),
-                        _CleanSampleListRow(
-                          assetPath:
-                              'assets/demo_samples/sample_lab_report_1.jpg',
-                          title: 'Chughtai Diagnostic Lab',
-                          subtitle: 'Sugar, HbA1c, CBC & cholesterol explained',
-                          disabled: _isAnalyzing,
-                          onTap: () => _runSampleAsset(
-                            'assets/demo_samples/sample_lab_report_1.jpg',
-                            'lab',
-                          ),
-                        ),
-                      ],
+                  const AppText('Reports', variant: AppTextVariant.titleLarge),
+                  const SizedBox(height: 12),
+                  history.when(
+                    loading: () => const LinearProgressIndicator(),
+                    error: (_, _) => TextButton(
+                      onPressed: () =>
+                          ref.invalidate(activeProfileScansProvider),
+                      child: const Text('Retry loading reports'),
                     ),
+                    data: (items) {
+                      final records =
+                          items
+                              .where(
+                                (s) =>
+                                    s.profileId == activeProfile?.id &&
+                                    !s.imageUrl.startsWith(
+                                      'assets/demo_samples/',
+                                    ),
+                              )
+                              .toList()
+                            ..sort(
+                              (a, b) => b.createdAt.compareTo(a.createdAt),
+                            );
+                      if (records.isEmpty) {
+                        return const AppText('No scanned reports yet.');
+                      }
+                      return Column(
+                        children: [
+                          for (final record in records.take(_visibleReports))
+                            _ReportTile(
+                              report: record.id == _freshReport?.scanId
+                                  ? _freshReport!
+                                  : DocumentAnalysisResult.fromScanRecord(
+                                      record,
+                                    ),
+                              createdAt: record.createdAt,
+                              latest: record == records.first,
+                              canOpen: !_isAnalyzing,
+                            ),
+                          if (records.length > _visibleReports)
+                            TextButton(
+                              onPressed: () =>
+                                  setState(() => _visibleReports += 10),
+                              child: const Text('Show more'),
+                            ),
+                        ],
+                      );
+                    },
                   ),
                 ],
               );
@@ -444,7 +405,6 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
                                 tooltip: 'Dismiss',
                                 onPressed: () => setState(() {
                                   _errorMessage = null;
-                                  _failedSampleAsset = null;
                                 }),
                                 icon: LucideIcons.x,
                                 iconSize: 16,
@@ -452,17 +412,6 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
                               ),
                             ],
                           ),
-                          if (_failedSampleAsset != null) ...[
-                            const SizedBox(height: 10),
-                            AppButton.outlined(
-                              onPressed: () =>
-                                  _runOfflineDemoAudit(_failedSampleAsset!),
-                              icon: LucideIcons.shieldCheck,
-                              foregroundColor: colors.primary,
-                              label: 'Run Local Offline Safety Audit',
-                              compact: true,
-                            ),
-                          ],
                         ],
                       ),
                     ),
@@ -478,7 +427,7 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
                           flex: 5,
                           child: Padding(
                             padding: const EdgeInsets.only(top: 12),
-                            child: samplesSection,
+                            child: reports,
                           ),
                         ),
                       ],
@@ -486,90 +435,13 @@ class _ScanHubScreenState extends ConsumerState<ScanHubScreen> {
                   else ...[
                     captureStage,
                     const SizedBox(height: 28),
-                    samplesSection,
+                    reports,
                   ],
                 ],
               );
             },
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _DocumentModeSelector extends StatelessWidget {
-  const _DocumentModeSelector({
-    required this.selected,
-    required this.disabled,
-    required this.onSelected,
-  });
-
-  final _ScanDocumentMode selected;
-  final bool disabled;
-  final ValueChanged<_ScanDocumentMode> onSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.hecwaColors;
-    final colors = context.colors;
-
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: tokens.slotBackground,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Row(
-        children: _ScanDocumentMode.values.map((mode) {
-          final active = mode == selected;
-          return Expanded(
-            child: BouncyTap(
-              scale: 0.96,
-              enabled: !disabled,
-              onTap: disabled ? null : () => onSelected(mode),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOutCubic,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
-                decoration: BoxDecoration(
-                  color: active ? tokens.surfaceElevated : Colors.transparent,
-                  borderRadius: BorderRadius.circular(12),
-                  boxShadow: active
-                      ? [
-                          BoxShadow(
-                            color: tokens.shadowAmbient,
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
-                          ),
-                        ]
-                      : null,
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      mode.icon,
-                      size: 14,
-                      color: active ? colors.primary : tokens.textSecondary,
-                    ),
-                    const SizedBox(width: 5),
-                    Flexible(
-                      child: AppText(
-                        mode.label,
-                        variant: AppTextVariant.labelMedium,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        color: active ? colors.primary : tokens.textSecondary,
-                        fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        }).toList(),
       ),
     );
   }
@@ -663,50 +535,98 @@ class _AnalyzingStatusCard extends StatelessWidget {
   }
 }
 
-class _CleanSampleListRow extends StatelessWidget {
-  const _CleanSampleListRow({
-    required this.assetPath,
-    required this.title,
-    required this.subtitle,
-    required this.disabled,
-    required this.onTap,
+class _ReportTile extends ConsumerWidget {
+  const _ReportTile({
+    required this.report,
+    required this.createdAt,
+    required this.latest,
+    required this.canOpen,
   });
 
-  final String assetPath;
-  final String title;
-  final String subtitle;
-  final bool disabled;
-  final VoidCallback onTap;
+  final DocumentAnalysisResult report;
+  final int createdAt;
+  final bool latest;
+  final bool canOpen;
 
   @override
-  Widget build(BuildContext context) {
-    final tokens = context.hecwaColors;
-    return AppListTile(
-      onTap: disabled ? null : onTap,
-      showChevron: true,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-      leading: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: Image.asset(
-          assetPath,
-          width: 52,
-          height: 62,
-          cacheWidth: 160,
-          fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => Container(
-            width: 52,
-            height: 62,
-            color: tokens.slotBackground,
-            child: Icon(
-              LucideIcons.fileText,
-              size: 20,
-              color: context.colors.primary,
+  Widget build(BuildContext context, WidgetRef ref) {
+    final status = ReportStatus.of(report);
+    final color = status.foreground(context.hecwaColors);
+    final title = switch (report.documentType) {
+      'lab' || 'lab_report' => 'Lab report',
+      'prescription' => 'Prescription',
+      _ => 'Report',
+    };
+    final date = DateFormat(
+      'd MMM yyyy · h:mm a',
+      'en_US',
+    ).format(DateTime.fromMillisecondsSinceEpoch(createdAt));
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Material(
+        color: status.background(context.hecwaColors),
+        borderRadius: BorderRadius.circular(20),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: canOpen
+              ? () {
+                  ref.read(latestScanResultProvider.notifier).state = report;
+                  context.push('/scan/result');
+                }
+              : null,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: AppText(
+                        [
+                          title,
+                          if (report.clinicOrLabName.trim().isNotEmpty)
+                            report.clinicOrLabName,
+                        ].join(' · '),
+                        variant: AppTextVariant.titleMedium,
+                      ),
+                    ),
+                    Icon(LucideIcons.chevronRight, color: color, size: 20),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                AppText(
+                  latest ? 'Latest · $date' : date,
+                  variant: AppTextVariant.bodySmall,
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(status.icon, size: 16, color: color),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: AppText(
+                            status.label,
+                            variant: AppTextVariant.labelLarge,
+                            color: color,
+                          ),
+                        ),
+                      ],
+                    ),
+                    ReportListenChip(report: report),
+                  ],
+                ),
+              ],
             ),
           ),
         ),
       ),
-      title: title,
-      subtitle: subtitle,
     );
   }
 }

@@ -30,6 +30,12 @@ const commonGuide = [
 export function chatResponseGuide(): string {
   return [
     commonGuide,
+    "For a definition of stroke or heart attack, explain it briefly and add that anyone with possible symptoms now needs emergency care immediately. Put that warning first if recent turns describe an ongoing emergency.",
+    "Use the latest message and the last relevant exchange together. A short answer, pronoun, translation request or 'why?' can continue a health topic. Answer the follow-up without restarting the conversation. If the person changes subject, reset the topic. If two people, products or readings could be meant, ask which one.",
+    "Use the selected language unless the person explicitly asks for another. Explain unfamiliar medical terms in everyday words. Adapt the next step to facts the person supplied. Do not repeat a sensitive history unless directly relevant.",
+    "Answer the full range of biology and medical education questions: cells, genetics, anatomy, physiology, microbiology, pathology, pharmacology, symptoms, diseases, investigations, treatment principles, clinical practice, public health, and training for health professions. Explain mechanisms and standard concepts directly. A question does not become unrelated because it is academic rather than about this family's records. Briefly decline only clearly unrelated tasks; for mixed requests answer the biology or medical part.",
+    "Do not lead a biology or medical explanation with 'I cannot' or a referral. Give the helpful general answer first. For personal treatment choices, explain the options and factors a clinician considers without diagnosing this person, prescribing a medicine, calculating their dose, suggesting a substitute, or declaring a combination safe. For a possible dosing error or urgent symptoms put immediate help first. For an unclear product ask for the exact label.",
+    "No write, search, booking or reminder action takes place here. Never say anything was saved, changed, deleted, verified, sent or set up. A draft is not a completed action. Do not invent missing history, measurements, baseline trends, locations or capabilities.",
     "Illustrative input and reply pairs only. They are not medical evidence, current user data, or the requested JSON format. Answer the real question in the requested language and follow the JSON contract below.",
     ...responseExamples.map(({ input, reply }) => JSON.stringify({ exampleInput: input, exampleReply: reply })),
   ].join("\n");
@@ -38,7 +44,7 @@ export function chatResponseGuide(): string {
 export function publicLookupResponseGuide(): string {
   return [
     commonGuide,
-    "Summarize only what trustworthy sources actually verify. A regulator's registration record is not evidence of present stock. If sources disagree or do not identify the exact formulation, say so rather than combining the claims.",
+    "Answer biology and medical education topics as well as public health and medicine questions. Summarize only what trustworthy sources actually verify. A regulator's registration record is not evidence of present stock. If sources disagree or do not identify the exact formulation, say so rather than combining the claims.",
   ].join("\n");
 }
 

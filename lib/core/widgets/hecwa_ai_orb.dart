@@ -144,8 +144,10 @@ class _HecwaOrbPainter extends CustomPainter {
     final breath = switch (mode) {
       HecwaOrbMode.idle => math.sin(phase) * 0.03,
       HecwaOrbMode.thinking => math.sin(phase * 2) * 0.05,
-      HecwaOrbMode.listening => 0.03 + soundLevel * 0.14 + math.sin(phase * 2) * 0.03,
-      HecwaOrbMode.speaking => 0.04 + math.sin(phase * 3).abs() * 0.09 + soundLevel * 0.08,
+      HecwaOrbMode.listening =>
+        0.03 + soundLevel * 0.14 + math.sin(phase * 2) * 0.03,
+      HecwaOrbMode.speaking =>
+        0.04 + math.sin(phase * 3).abs() * 0.09 + soundLevel * 0.08,
     };
     final r = baseRadius * (1 + breath);
 
@@ -181,7 +183,8 @@ class _HecwaOrbPainter extends CustomPainter {
 
     // 3. Base glossy 3D orb sphere clipped cleanly
     canvas.save();
-    final sphereClip = Path()..addOval(Rect.fromCircle(center: center, radius: r));
+    final sphereClip = Path()
+      ..addOval(Rect.fromCircle(center: center, radius: r));
     canvas.clipPath(sphereClip);
 
     final sphereBg = Paint()
@@ -384,7 +387,10 @@ class _HecwaAiMarkPainter extends CustomPainter {
       // Tiny orbiting pulse node on the leading tip of the top arc
       final tipAngle = -0.78 + phase + 1.05;
       canvas.drawCircle(
-        Offset(cx + math.cos(tipAngle) * orbitR, cy + math.sin(tipAngle) * orbitR),
+        Offset(
+          cx + math.cos(tipAngle) * orbitR,
+          cy + math.sin(tipAngle) * orbitR,
+        ),
         (s * 0.048).clamp(1.2, 2.6),
         Paint()..color = color,
       );
@@ -434,18 +440,39 @@ class _HecwaAiMarkPainter extends CustomPainter {
     final inner = starR * 0.28;
     final starPath = Path()
       ..moveTo(starCx, cy - starR)
-      ..quadraticBezierTo(starCx + inner * 0.35, cy - inner * 0.35, starCx + starR, cy)
-      ..quadraticBezierTo(starCx + inner * 0.35, cy + inner * 0.35, starCx, cy + starR)
-      ..quadraticBezierTo(starCx - inner * 0.35, cy + inner * 0.35, starCx - starR, cy)
-      ..quadraticBezierTo(starCx - inner * 0.35, cy - inner * 0.35, starCx, cy - starR)
+      ..quadraticBezierTo(
+        starCx + inner * 0.35,
+        cy - inner * 0.35,
+        starCx + starR,
+        cy,
+      )
+      ..quadraticBezierTo(
+        starCx + inner * 0.35,
+        cy + inner * 0.35,
+        starCx,
+        cy + starR,
+      )
+      ..quadraticBezierTo(
+        starCx - inner * 0.35,
+        cy + inner * 0.35,
+        starCx - starR,
+        cy,
+      )
+      ..quadraticBezierTo(
+        starCx - inner * 0.35,
+        cy - inner * 0.35,
+        starCx,
+        cy - starR,
+      )
       ..close();
 
     canvas.drawPath(
       starPath,
       Paint()
-        ..shader = RadialGradient(
-          colors: [Colors.white, accentColor],
-        ).createShader(Rect.fromCircle(center: Offset(starCx, cy), radius: starR)),
+        ..shader = RadialGradient(colors: [Colors.white, accentColor])
+            .createShader(
+              Rect.fromCircle(center: Offset(starCx, cy), radius: starR),
+            ),
     );
   }
 
@@ -460,11 +487,7 @@ class _HecwaAiMarkPainter extends CustomPainter {
 /// Custom Hecwa AI Assistant avatar badge — glossy emerald sphere with Hecwa's
 /// original H-Cross + Neural AI emblem and optional live orbital animation.
 class HecwaAiAvatarIcon extends StatefulWidget {
-  const HecwaAiAvatarIcon({
-    super.key,
-    this.size = 34,
-    this.animate = false,
-  });
+  const HecwaAiAvatarIcon({super.key, this.size = 34, this.animate = false});
 
   final double size;
   final bool animate;
@@ -552,11 +575,7 @@ class _HecwaAiAvatarIconState extends State<HecwaAiAvatarIcon>
 /// Siri / Hey Google-style animated luminous emerald-teal screen edge glow
 /// rendered smoothly over the current screen when Hecwa Quick AI is invoked.
 class HecwaAiWakeEdgeGlow extends StatefulWidget {
-  const HecwaAiWakeEdgeGlow({
-    super.key,
-    required this.mode,
-    this.level = 0.0,
-  });
+  const HecwaAiWakeEdgeGlow({super.key, required this.mode, this.level = 0.0});
 
   final HecwaOrbMode mode;
   final double level;
@@ -895,20 +914,51 @@ class _HecwaSparklePainter extends CustomPainter {
       Offset(cx, cy),
       r * 1.12,
       Paint()
-        ..shader = RadialGradient(
-          colors: [
-            const Color(0xFF34D399).withValues(alpha: isDark ? 0.24 : 0.16),
-            Colors.transparent,
-          ],
-        ).createShader(Rect.fromCircle(center: Offset(cx, cy), radius: r * 1.12)),
+        ..shader =
+            RadialGradient(
+              colors: [
+                const Color(0xFF34D399).withValues(alpha: isDark ? 0.24 : 0.16),
+                Colors.transparent,
+              ],
+            ).createShader(
+              Rect.fromCircle(center: Offset(cx, cy), radius: r * 1.12),
+            ),
     );
 
     final path = Path()
       ..moveTo(cx, cy - r)
-      ..cubicTo(cx + r * 0.08, cy - r * 0.22, cx + r * 0.22, cy - r * 0.08, cx + r, cy)
-      ..cubicTo(cx + r * 0.22, cy + r * 0.08, cx + r * 0.08, cy + r * 0.22, cx, cy + r)
-      ..cubicTo(cx - r * 0.08, cy + r * 0.22, cx - r * 0.22, cy + r * 0.08, cx - r, cy)
-      ..cubicTo(cx - r * 0.22, cy - r * 0.08, cx - r * 0.08, cy - r * 0.22, cx, cy - r)
+      ..cubicTo(
+        cx + r * 0.08,
+        cy - r * 0.22,
+        cx + r * 0.22,
+        cy - r * 0.08,
+        cx + r,
+        cy,
+      )
+      ..cubicTo(
+        cx + r * 0.22,
+        cy + r * 0.08,
+        cx + r * 0.08,
+        cy + r * 0.22,
+        cx,
+        cy + r,
+      )
+      ..cubicTo(
+        cx - r * 0.08,
+        cy + r * 0.22,
+        cx - r * 0.22,
+        cy + r * 0.08,
+        cx - r,
+        cy,
+      )
+      ..cubicTo(
+        cx - r * 0.22,
+        cy - r * 0.08,
+        cx - r * 0.08,
+        cy - r * 0.22,
+        cx,
+        cy - r,
+      )
       ..close();
 
     final shift = math.sin(phase) * 0.25;
@@ -917,7 +967,7 @@ class _HecwaSparklePainter extends CustomPainter {
       colors: [
         const Color(0xFF6EE7B7), // luminous mint
         const Color(0xFF38BDF8), // clinical cyan
-        primary,                 // Hecwa emerald
+        primary, // Hecwa emerald
         const Color(0xFF14B8A6), // vivid teal
         const Color(0xFF6EE7B7),
       ],
@@ -931,12 +981,15 @@ class _HecwaSparklePainter extends CustomPainter {
       Offset(cx, cy),
       r * 0.20,
       Paint()
-        ..shader = RadialGradient(
-          colors: [
-            Colors.white.withValues(alpha: isDark ? 0.55 : 0.40),
-            Colors.transparent,
-          ],
-        ).createShader(Rect.fromCircle(center: Offset(cx, cy), radius: r * 0.20)),
+        ..shader =
+            RadialGradient(
+              colors: [
+                Colors.white.withValues(alpha: isDark ? 0.55 : 0.40),
+                Colors.transparent,
+              ],
+            ).createShader(
+              Rect.fromCircle(center: Offset(cx, cy), radius: r * 0.20),
+            ),
     );
   }
 
@@ -1196,9 +1249,8 @@ class _HecwaLivePillOrbState extends State<HecwaLivePillOrb>
                   ],
                 ),
                 border: Border.all(
-                  color: const Color(0xFF6EE7B7).withValues(
-                    alpha: widget.active ? 0.55 : 0.28,
-                  ),
+                  color: const Color(0xFF6EE7B7)
+                      .withValues(alpha: widget.active ? 0.55 : 0.28),
                   width: 1.0,
                 ),
               ),
@@ -1222,9 +1274,8 @@ class _HecwaLivePillOrbState extends State<HecwaLivePillOrb>
   }
 }
 
-/// 2D flat pixel-grid circular orb (137 crisp pixels) with an animated flowing
-/// multi-stop gradient. Stays completely still (no floating, no rotation) at
-/// rest, and animates pixels cleanly up and down when Hecwa talks.
+/// Circular pixel orb with a clipped, layered light field and 137 voice-reactive
+/// pixels. Its silhouette stays still while the color and pixels move inside it.
 class HecwaPixelOrb extends StatefulWidget {
   const HecwaPixelOrb({
     super.key,
@@ -1232,14 +1283,12 @@ class HecwaPixelOrb extends StatefulWidget {
     this.mode = HecwaOrbMode.idle,
     this.levelListenable,
     this.readLevel,
-    this.onTap,
   });
 
   final double size;
   final HecwaOrbMode mode;
   final Listenable? levelListenable;
   final double Function()? readLevel;
-  final VoidCallback? onTap;
 
   @override
   State<HecwaPixelOrb> createState() => _HecwaPixelOrbState();
@@ -1274,7 +1323,8 @@ class _HecwaPixelOrbState extends State<HecwaPixelOrb>
   }
 
   void _syncTicker({bool restart = false}) {
-    final allow = shouldRunAmbientMotion(context);
+    final allow =
+        widget.mode != HecwaOrbMode.idle && shouldRunAmbientMotion(context);
     if (allow && (!_running || restart)) {
       _running = true;
       _controller.repeat();
@@ -1318,12 +1368,7 @@ class _HecwaPixelOrbState extends State<HecwaPixelOrb>
       ),
     );
 
-    if (widget.onTap == null) return child;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: widget.onTap,
-      child: child,
-    );
+    return Semantics(label: 'Hecwa voice activity', child: child);
   }
 }
 
@@ -1425,6 +1470,61 @@ class _HecwaPixelOrbPainter extends CustomPainter {
     final tau = progress * math.pi * 2.0;
     final stops = isDark ? _darkStops : _lightStops;
 
+    final disc = Rect.fromCircle(center: center, radius: circleRadius);
+    final backdrop = Paint()
+      ..shader = RadialGradient(
+        center: Alignment(
+          math.sin(tau * 0.7) * 0.34,
+          math.cos(tau * 0.8) * 0.28,
+        ),
+        radius: 1.05,
+        colors: isDark
+            ? const [Color(0xFF115E59), Color(0xFF092C31)]
+            : const [Color(0xFFCCFBF1), Color(0xFF0F766E)],
+      ).createShader(disc);
+    canvas.drawCircle(center, circleRadius, backdrop);
+    canvas.save();
+    canvas.clipPath(Path()..addOval(disc));
+
+    if (mode != HecwaOrbMode.idle) {
+      final lightA = Offset(
+        center.dx + math.sin(tau) * circleRadius * 0.38,
+        center.dy + math.cos(tau * 1.2) * circleRadius * 0.34,
+      );
+      final lightB = Offset(
+        center.dx - math.cos(tau * 0.8) * circleRadius * 0.42,
+        center.dy - math.sin(tau * 1.3) * circleRadius * 0.38,
+      );
+      canvas.drawCircle(
+        lightA,
+        circleRadius * 0.95,
+        Paint()
+          ..shader =
+              RadialGradient(
+                colors: [
+                  const Color(0xFF67E8F9).withValues(alpha: 0.40),
+                  Colors.transparent,
+                ],
+              ).createShader(
+                Rect.fromCircle(center: lightA, radius: circleRadius * 0.95),
+              ),
+      );
+      canvas.drawCircle(
+        lightB,
+        circleRadius * 0.92,
+        Paint()
+          ..shader =
+              RadialGradient(
+                colors: [
+                  const Color(0xFFA5B4FC).withValues(alpha: 0.30),
+                  Colors.transparent,
+                ],
+              ).createShader(
+                Rect.fromCircle(center: lightB, radius: circleRadius * 0.92),
+              ),
+      );
+    }
+
     // Smooth speech drive when AI is talking.
     final speakingEnvelope =
         0.52 +
@@ -1432,7 +1532,8 @@ class _HecwaPixelOrbPainter extends CustomPainter {
             (0.5 + 0.5 * math.sin(tau * 5.0)) *
             (0.65 + 0.35 * math.cos(tau * 3.0 + 0.6));
     final voiceDrive = switch (mode) {
-      HecwaOrbMode.speaking => math.max(level, speakingEnvelope).clamp(0.0, 1.0),
+      HecwaOrbMode.speaking =>
+        math.max(level, speakingEnvelope).clamp(0.0, 1.0),
       HecwaOrbMode.listening => level.clamp(0.0, 1.0),
       HecwaOrbMode.thinking => 0.55,
       HecwaOrbMode.idle => 0.0,
@@ -1456,21 +1557,38 @@ class _HecwaPixelOrbPainter extends CustomPainter {
             (0.68 + 0.32 * math.cos(tau * 3.0 + node.ny * 2.0));
         final edgeScale = 1.0 - node.dist * 0.24;
         py += colWave * maxBounceY * voiceDrive * edgeScale;
-        sizeScale = (0.86 + 0.32 * colWave.abs() * voiceDrive).clamp(0.78, 1.28);
+        sizeScale = (0.86 + 0.32 * colWave.abs() * voiceDrive).clamp(
+          0.78,
+          1.28,
+        );
       } else if (mode == HecwaOrbMode.listening && voiceDrive > 0.03) {
         final colWave = math.sin(tau * 4.0 + node.colPhase);
-        py += colWave * (pixelStep * 0.95) * voiceDrive * (1.0 - node.dist * 0.28);
-        sizeScale = (0.94 + 0.18 * colWave.abs() * voiceDrive).clamp(0.88, 1.16);
+        py +=
+            colWave *
+            (pixelStep * 0.95) *
+            voiceDrive *
+            (1.0 - node.dist * 0.28);
+        sizeScale = (0.94 + 0.18 * colWave.abs() * voiceDrive).clamp(
+          0.88,
+          1.16,
+        );
       } else if (mode == HecwaOrbMode.thinking) {
         final wave = math.sin(tau * 3.0 - node.nx * 3.2);
         py += wave * (pixelStep * 0.62) * (1.0 - node.dist * 0.25);
         sizeScale = (0.92 + 0.16 * wave.abs()).clamp(0.86, 1.12);
       }
 
-      // Smooth flowing 2D diagonal gradient across the still pixel disc.
+      // Two crossing color waves create depth without moving the outer circle.
       final gradCoord =
-          (node.nx * 0.55 + node.ny * 0.45) * 0.48 + progress * 1.0;
+          (node.nx * 0.55 + node.ny * 0.45) * 0.48 +
+          progress +
+          math.sin(tau * 1.7 + node.ny * 4.5) * 0.045;
       var color = _sampleCyclicGradient(stops, gradCoord);
+      final shimmer = mode == HecwaOrbMode.idle
+          ? 0.0
+          : (0.5 + 0.5 * math.sin(tau * 2.0 - node.nx * 5.0 + node.ny * 3.0)) *
+                0.18;
+      color = Color.lerp(color, Colors.white, shimmer)!;
 
       // Gentle highlight on active talk peaks for crisp readability.
       if (voiceDrive > 0.1 && mode == HecwaOrbMode.speaking) {
@@ -1490,6 +1608,7 @@ class _HecwaPixelOrbPainter extends CustomPainter {
         fillPaint,
       );
     }
+    canvas.restore();
   }
 
   @override

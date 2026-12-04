@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ai/local_intent_router.dart' show allowsAssistantAction;
 import '../../../core/models/hecwa_models.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/widgets/reminder_time_picker.dart';
@@ -20,7 +21,16 @@ class AssistantTrackerFlow {
     String message, {
     Iterable<String> previousUserMessages = const [],
   }) {
-    final input = message.trim();
+    // A polite request can open a review form. Saving still requires the
+    // user's explicit confirmation of the medicine and time.
+    final input = message
+        .trim()
+        .replaceFirst(
+          RegExp(r'^(?:can|could|would) you\s+', caseSensitive: false),
+          '',
+        )
+        .replaceFirst(RegExp(r'\?$'), '');
+    if (!allowsAssistantAction(input)) return null;
     final command = RegExp(
       r'^(?:ok(?:ay)?[ ,]+|please\s+)?(?:add|save|set|put|track|schedule)\s+(?:the\s+)?(.{1,100}?)\s+(?:to|in|into|on)\s+(?:my\s+|the\s+)?(?:medicine\s+)?(?:tracker|reminders?|schedule)[.!]?\s*$',
       caseSensitive: false,

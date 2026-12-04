@@ -42,6 +42,41 @@ void main() {
   group(
     'Phase 4 Emergency 1122 Gate, Health Topic Guard & Places Fallback',
     () {
+      test('only whole definition questions bypass the emergency route', () {
+        for (final message in [
+          'What is a stroke?',
+          'What’s a heart attack?',
+          'Falij kya hota hai?',
+          'فالج کیا ہے؟',
+          'فلج څه دی؟',
+          'فالج ڇا آهي؟',
+          'दिल का दौरा क्या है?',
+        ]) {
+          expect(
+            EmergencyRedFlagGate.isEmergency(message),
+            isFalse,
+            reason: message,
+          );
+        }
+        for (final message in [
+          'Stroke?',
+          'Am I having a stroke?',
+          'What is a stroke? My face is drooping.',
+          'What is a heart attack? I feel strange.',
+          'فالج کیا ہے؟ میری امی بیمار ہیں',
+          'I can’t breathe',
+          "I can't breathe",
+          'I cannot breathe',
+          'What is chest pain?',
+        ]) {
+          expect(
+            EmergencyRedFlagGate.isEmergency(message),
+            isTrue,
+            reason: message,
+          );
+        }
+      });
+
       test('triggers 1122 red-flag gate across English, Urdu, Roman Urdu & Pashto with zero false positives', () {
         expect(
           EmergencyRedFlagGate.isEmergency('Severe chest pain right now'),

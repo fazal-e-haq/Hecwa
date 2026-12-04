@@ -177,17 +177,14 @@ class HecwaAgentToolkit {
       ),
       FunctionDeclaration(
         'log_vital_reading',
-        'Log a vital reading (blood pressure, blood sugar, HbA1c, cholesterol, temperature, or weight) to the user\'s Sehat File and evaluate its trend.',
+        'Log a vital reading (blood sugar, HbA1c, cholesterol, temperature, or weight) to the user\'s Sehat File and evaluate its trend.',
         parameters: {
           'type': Schema.enumString(
-            enumValues: const ['bp', 'sugar', 'hba1c', 'cholesterol', 'temperature', 'weight'],
+            enumValues: const ['sugar', 'hba1c', 'cholesterol', 'temperature', 'weight'],
             description: 'Vital reading type.',
           ),
           'value': Schema.number(
-            description: 'Primary numeric value (systolic for BP, mg/dL for sugar/cholesterol, % for HbA1c, °F for temperature, kg for weight).',
-          ),
-          'secondaryValue': Schema.number(
-            description: 'Diastolic value (required when type is "bp").',
+            description: 'Primary numeric value (mg/dL for sugar/cholesterol, % for HbA1c, °F for temperature, kg for weight).',
           ),
           'note': Schema.string(
             description: 'Optional short context note such as "fasting", "after meal", or "evening".',
@@ -196,7 +193,7 @@ class HecwaAgentToolkit {
             description: 'Optional family member name/relation; omit for active profile.',
           ),
         },
-        optionalParameters: const ['secondaryValue', 'note', 'memberName'],
+        optionalParameters: const ['note', 'memberName'],
       ),
       FunctionDeclaration(
         'update_profile_health_info',
@@ -316,9 +313,8 @@ class HecwaAgentToolkit {
         case 'log_vital_reading':
           return await _logVitalReading(
             target: target,
-            type: (args['type'] ?? 'bp').toString().trim().toLowerCase(),
+            type: (args['type'] ?? '').toString().trim().toLowerCase(),
             value: _toDouble(args['value']),
-            secondaryValue: _toDouble(args['secondaryValue']),
             note: (args['note'] ?? '').toString().trim(),
           );
         case 'update_profile_health_info':
@@ -851,7 +847,6 @@ class HecwaAgentToolkit {
     required FamilyProfile target,
     required String type,
     required double? value,
-    required double? secondaryValue,
     required String note,
   }) async {
     if (value == null || value <= 0) {
@@ -863,7 +858,6 @@ class HecwaAgentToolkit {
       );
     }
     final unit = switch (type) {
-      'bp' => 'mmHg',
       'sugar' || 'cholesterol' => 'mg/dL',
       'hba1c' => '%',
       'temperature' => '°F',
@@ -871,13 +865,16 @@ class HecwaAgentToolkit {
       _ => '',
     };
     final now = DateTime.now().millisecondsSinceEpoch;
+    if (unit.isEmpty) {
+      return const AgentToolExecutionResult(toolName: 'log_vital_reading', ok: false,
+        responseMap: {'ok': false}, humanSummary: 'This reading cannot be saved.');
+    }
     final existing = await _localDb.getVitals(target.id, type: type);
     final record = VitalRecord(
       id: HecwaId.prefixed('vital_ai'),
       profileId: target.id,
       type: type,
       value: value,
-      secondaryValue: type == 'bp' ? secondaryValue : null,
       unit: unit,
       source: 'chat',
       note: note.isNotEmpty ? note : 'Logged via Hecwa Agent',
@@ -889,12 +886,10 @@ class HecwaAgentToolkit {
     final summary = VitalLoggedSummary(
       type: type,
       value: value,
-      secondaryValue: type == 'bp' ? secondaryValue : null,
       unit: unit,
       deltaNote: insight?.guidanceNote ?? 'Saved to Sehat File.',
       isConcerning:
           insight?.isElevated ??
-          (type == 'bp' && (value >= 140 || (secondaryValue ?? 0) >= 90)) ||
           (type == 'sugar' && value >= 160),
     );
     final firstName = target.name.split(' ').first;

@@ -74,7 +74,8 @@ class AssistantScreen extends ConsumerStatefulWidget {
   ConsumerState<AssistantScreen> createState() => _AssistantScreenState();
 }
 
-class _AssistantScreenState extends ConsumerState<AssistantScreen> {
+class _AssistantScreenState extends ConsumerState<AssistantScreen>
+    with WidgetsBindingObserver {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final TextEditingController _inputCtrl = TextEditingController();
   final ScrollController _scrollCtrl = ScrollController();
@@ -93,13 +94,20 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   String? _boundProfileId;
   ChatHistoryRepository? _boundRepo;
   bool _sending = false;
+  String? _revealingReplyId;
+  String _activityLabel = 'Thinking…';
   bool _isDictating = false;
   bool _handsFreeTurn = false;
   int _dictationRun = 0;
+  int _conversation = 0;
+  SpeechToText? _recognizer;
+  late final VoiceServiceNotifier _playback;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _playback = ref.read(voiceServiceProvider.notifier);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _syncHistoryBinding();
@@ -141,25 +149,24 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     if (widget.initialMessagesOverride != null) return;
     final profile = ref.read(activeProfileProvider);
     final repo = _readHistoryRepoOrNull();
-    if (profile == null || repo == null) return;
-    if (_boundProfileId == profile.id && identical(_boundRepo, repo)) return;
+    final profileId = profile?.id ?? AiAgentRouter.generalChat.id;
+    if (_boundProfileId == profileId && identical(_boundRepo, repo)) return;
 
     final switchedProfile =
-        _boundProfileId != null && _boundProfileId != profile.id;
-    _boundProfileId = profile.id;
+        _boundProfileId != null && _boundProfileId != profileId;
+    _boundProfileId = profileId;
     _boundRepo = repo;
 
     _threadsSub?.cancel();
     if (switchedProfile) {
-      _messagesSub?.cancel();
-      _messagesSub = null;
-      _activeThread = null;
-      _messages.clear();
+      _savedThreads = const [];
+      _startNewChat();
     }
+    if (profile == null || repo == null) return;
 
     _savedThreads = repo.getLocalThreads(profile.id);
     _threadsSub = repo.watchThreads(profile.id).listen((threads) {
-      if (!mounted) return;
+      if (!mounted || _boundProfileId != profile.id) return;
       ChatThread? refreshedActive = _activeThread;
       if (refreshedActive != null) {
         for (final t in threads) {
@@ -214,7 +221,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   void _selectThread(ChatThread thread) {
     final repo = _readHistoryRepoOrNull();
     if (repo == null) return;
-    ref.read(voiceServiceProvider.notifier).stop();
+    _resetInput();
     final cached = repo.getLocalMessages(thread.profileId, thread.id);
     setState(() {
       _activeThread = thread;
@@ -230,7 +237,10 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     required String profileId,
     required AssistantMessage message,
   }) async {
-    if (widget.initialMessagesOverride != null) return;
+    if (widget.initialMessagesOverride != null ||
+        profileId == AiAgentRouter.generalChat.id) {
+      return;
+    }
     final repo = _readHistoryRepoOrNull();
     if (repo == null) return;
 
@@ -260,8 +270,28 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState lifecycle) {
+    if (lifecycle == AppLifecycleState.paused ||
+        lifecycle == AppLifecycleState.hidden) {
+      unawaited(_cancelDictation());
+      unawaited(_playback.stop());
+      setState(() {});
+    }
+  }
+
+  void _resetInput() {
+    _conversation++;
+    _sending = false;
+    unawaited(_cancelDictation());
+    unawaited(_playback.stop());
+    _inputCtrl.clear();
+  }
+
+  @override
   void dispose() {
-    _dictationRun++;
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_cancelDictation());
+    unawaited(_playback.stop());
     _threadsSub?.cancel();
     _messagesSub?.cancel();
     _inputCtrl.dispose();
@@ -284,14 +314,23 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   }
 
   Future<void> _send([String? overrideText, bool? speakReply]) async {
+    _syncHistoryBinding();
     final text = (overrideText ?? _inputCtrl.text).trim();
     if (text.isEmpty || _sending) return;
+    if (text.length > 2000 && !EmergencyRedFlagGate.isEmergency(text)) {
+      AppSnackBar.warning(
+        context,
+        'Please send up to 2,000 characters at a time.',
+      );
+      return;
+    }
 
     final shouldSpeak = speakReply ?? (widget.speakReplies || _handsFreeTurn);
     _handsFreeTurn = false;
 
-    final profile = ref.read(activeProfileProvider);
-    if (profile == null) return;
+    final selected = ref.read(activeProfileProvider);
+    final profile = selected ?? AiAgentRouter.generalChat;
+    final conversation = _conversation;
 
     final isOnline = ref.read(connectivityOnlineProvider).valueOrNull ?? true;
     final aiLang = ref.read(assistantLanguageProvider);
@@ -302,12 +341,9 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
         ? <AssistantMessage>[]
         : List<AssistantMessage>.from(_messages);
 
-    if (_isDictating) {
-      _dictationRun++;
-      _isDictating = false;
-      _dictationLevels.reset();
-      unawaited(ref.read(assistantDictationProvider).cancel());
-    }
+    unawaited(_cancelDictation());
+    unawaited(_playback.stop());
+    final voiceTurn = _dictationRun;
 
     final userMsg = AssistantMessage(
       id: HecwaId.prefixed('u'),
@@ -320,6 +356,8 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     setState(() {
       _messages.add(userMsg);
       _sending = true;
+      _revealingReplyId = null;
+      _activityLabel = 'Checking your request…';
     });
     _scrollToBottom();
     unawaited(_persistMessage(profileId: profile.id, message: userMsg));
@@ -329,8 +367,31 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     // the user navigates while a callable or review dialog is in flight.
     bool stillInOriginThread() =>
         mounted &&
-        ref.read(activeProfileProvider)?.id == profile.id &&
+        conversation == _conversation &&
+        ref.read(activeProfileProvider)?.id == selected?.id &&
         _activeThread?.id == sentThreadId;
+
+    void showReply(AssistantMessage reply) {
+      setState(() {
+        _messages.add(reply);
+        _sending = false;
+        _revealingReplyId = reply.id;
+      });
+      _scrollToBottom();
+      unawaited(_persistMessage(profileId: profile.id, message: reply));
+      if (shouldSpeak &&
+          voiceTurn == _dictationRun &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        unawaited(
+          _playback.toggleSpeak(
+            id: reply.id,
+            text: reply.text,
+            languageCode: langCode,
+            preferOffline: !isOnline || reply.isEmergency,
+          ),
+        );
+      }
+    }
 
     try {
       final trackerRequest =
@@ -344,15 +405,28 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                   .map((m) => m.text),
             );
       if (trackerRequest != null) {
+        if (stillInOriginThread()) {
+          setState(() => _activityLabel = 'Preparing your dose review…');
+        }
+        if (selected == null) {
+          showReply(
+            AssistantMessage(
+              id: HecwaId.prefixed('tracker'),
+              role: 'model',
+              text:
+                  'Add a family member in Profile to save a medicine reminder.',
+              timestamp: DateTime.now().millisecondsSinceEpoch,
+              engineMode: 'local_instant',
+            ),
+          );
+          return;
+        }
         final saved = await AssistantTrackerFlow.open(
           context,
           profile: profile,
           request: trackerRequest,
         );
-        if (!stillInOriginThread()) {
-          if (mounted) setState(() => _sending = false);
-          return;
-        }
+        if (!stillInOriginThread()) return;
         final result = AssistantMessage(
           id: HecwaId.prefixed('tracker'),
           role: 'model',
@@ -360,23 +434,26 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
           timestamp: DateTime.now().millisecondsSinceEpoch,
           engineMode: 'local_instant',
         );
-        setState(() {
-          _messages.add(result);
-          _sending = false;
-        });
-        _scrollToBottom();
-        unawaited(_persistMessage(profileId: profile.id, message: result));
+        showReply(result);
         return;
       }
 
-      // Tier 1: Instant On-Device Local Router (<15ms, 0 cloud calls)
-      // Handles theme controls, family member count/list, schedules, food updates,
-      // profile switches, AI language switches, dose logging, and direct vital logs.
       LocalIntentOutcome? localOutcome;
-      try {
-        final localRouter = ref.read(localIntentRouterProvider);
-        if (!isExplicitAssistantLookup(text) &&
-            !EmergencyRedFlagGate.isEmergency(text)) {
+      String? nextProfileId;
+      if (selected != null &&
+          !isExplicitAssistantLookup(text) &&
+          !EmergencyRedFlagGate.isEmergency(text)) {
+        if (stillInOriginThread()) {
+          setState(() => _activityLabel = 'Checking your saved health data…');
+        }
+        LocalIntentRouter? localRouter;
+        try {
+          localRouter = ref.read(localIntentRouterProvider);
+        } catch (_) {
+          // A standalone chat may have no local record store.
+        }
+        if (localRouter != null) {
+          // A failed write must not be replayed as a cloud command.
           localOutcome = await localRouter.tryExecute(
             rawMessage: text,
             activeProfile: profile,
@@ -390,35 +467,35 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
             onSetAssistantLanguage: (lang) =>
                 ref.read(assistantLanguageOverrideProvider.notifier).state =
                     lang,
-            onSelectProfile: (id) =>
-                ref.read(activeProfileIdProvider.notifier).state = id,
+            onSelectProfile: (id) => nextProfileId = id,
           );
         }
-      } catch (_) {
-        // Safely fall through if localDbProvider isn't mounted (e.g., isolated mock tests).
       }
 
+      if (!mounted || !stillInOriginThread()) return;
       if (localOutcome != null) {
-        if (!mounted) return;
-        final localMsg = localOutcome.toAssistantMessage();
-        setState(() {
-          _messages.add(localMsg);
-          _sending = false;
-        });
-        _scrollToBottom();
-        unawaited(_persistMessage(profileId: profile.id, message: localMsg));
-        if (shouldSpeak) {
-          unawaited(
-            ref
-                .read(voiceServiceProvider.notifier)
-                .toggleSpeak(
-                  id: localMsg.id,
-                  text: localMsg.text,
-                  languageCode: langCode,
-                  preferOffline: true,
-                ),
-          );
+        if (nextProfileId != null && nextProfileId != profile.id) {
+          final speak = shouldSpeak && voiceTurn == _dictationRun;
+          ref.read(activeProfileIdProvider.notifier).state = nextProfileId;
+          _syncHistoryBinding();
+          final confirmation = localOutcome.toAssistantMessage();
+          setState(() {
+            _messages.add(confirmation);
+            _sending = false;
+          });
+          if (speak && ModalRoute.of(context)?.isCurrent == true) {
+            unawaited(
+              _playback.toggleSpeak(
+                id: confirmation.id,
+                text: confirmation.text,
+                languageCode: langCode,
+                preferOffline: !isOnline,
+              ),
+            );
+          }
+          return;
         }
+        showReply(localOutcome.toAssistantMessage());
         if (localOutcome.mutatedVitals) {
           ref.invalidate(activeProfileVitalsProvider);
           ref.invalidate(unsyncedCountProvider);
@@ -441,6 +518,11 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       }
 
       // Online health answers and verified lookups use the Firebase callable.
+      setState(
+        () => _activityLabel = isOnline && isExplicitAssistantLookup(text)
+            ? 'Searching public health sources…'
+            : 'Thinking…',
+      );
       final router = ref.read(aiAgentRouterProvider);
       final reply = await router.sendMessage(
         message: text,
@@ -450,29 +532,8 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
         isOnline: isOnline,
       );
 
-      if (!stillInOriginThread()) {
-        if (mounted) setState(() => _sending = false);
-        return;
-      }
-      setState(() {
-        _messages.add(reply);
-        _sending = false;
-      });
-      _scrollToBottom();
-      unawaited(_persistMessage(profileId: profile.id, message: reply));
-
-      if (shouldSpeak) {
-        unawaited(
-          ref
-              .read(voiceServiceProvider.notifier)
-              .toggleSpeak(
-                id: reply.id,
-                text: reply.text,
-                languageCode: langCode,
-                preferOffline: !isOnline,
-              ),
-        );
-      }
+      if (!stillInOriginThread()) return;
+      showReply(reply);
 
       if (reply.vitalLogged != null) {
         ref.invalidate(activeProfileVitalsProvider);
@@ -489,102 +550,147 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
         ref.invalidate(unsyncedCountProvider);
       }
     } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _messages.add(
-          AssistantMessage(
-            id: HecwaId.prefixed('err'),
-            role: 'model',
-            text: 'Something went wrong while reaching Hecwa AI. Please try again or check your connection.',
-            timestamp: DateTime.now().millisecondsSinceEpoch,
-          ),
-        );
-        _sending = false;
-      });
-      _scrollToBottom();
+      if (!stillInOriginThread()) return;
+      showReply(
+        AssistantMessage(
+          id: HecwaId.prefixed('err'),
+          role: 'model',
+          text: assistantUnavailable(langCode),
+          timestamp: DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+    }
+  }
+
+  Future<void> _cancelDictation() async {
+    _dictationRun++;
+    _handsFreeTurn = false;
+    _isDictating = false;
+    _dictationLevels.reset();
+    final speech = _recognizer;
+    _recognizer = null;
+    if (speech != null) {
+      speech.statusListener = null;
+      speech.errorListener = null;
+      try {
+        await speech.cancel();
+      } catch (_) {
+        // The device may already have ended recognition.
+      }
     }
   }
 
   Future<void> _toggleDictation({bool handsFree = false}) async {
     final speech = ref.read(assistantDictationProvider);
     if (_isDictating) {
-      _dictationRun++;
       _handsFreeTurn = false;
       setState(() => _isDictating = false);
       _dictationLevels.reset();
-      await speech.stop();
-      return;
-    }
-
-    final run = ++_dictationRun;
-    final available = await speech.initialize(
-      options: [SpeechToText.androidNoBluetooth],
-      onStatus: (status) {
-        if (mounted &&
-            run == _dictationRun &&
-            (status == 'done' || status == 'notListening')) {
-          final wasHandsFree = _handsFreeTurn;
-          final draft = _inputCtrl.text.trim();
-          setState(() => _isDictating = false);
-          _dictationLevels.reset();
-          if (wasHandsFree && draft.isNotEmpty && !_sending) {
-            unawaited(_send(null, true));
-          }
+      if (_recognizer == null) {
+        await _cancelDictation();
+      } else {
+        // stop allows the recognizer to correct its last partial result.
+        try {
+          await speech.stop();
+        } catch (_) {
+          await _cancelDictation();
         }
-      },
-      onError: (_) {
-        if (mounted && run == _dictationRun) {
-          _handsFreeTurn = false;
-          setState(() => _isDictating = false);
-          _dictationLevels.reset();
-        }
-      },
-    );
-    if (!available) {
-      if (mounted) {
-        AppSnackBar.warning(
-          context,
-          'Microphone dictation is unavailable on this device right now.',
-        );
       }
       return;
     }
-    if (!mounted || run != _dictationRun) return;
-    _handsFreeTurn = handsFree;
+
+    final cancelled = _cancelDictation();
+    final run = _dictationRun;
+    bool current() => mounted && run == _dictationRun;
+    final prefix = _inputCtrl.text.trimRight();
+    var lastDraft = _inputCtrl.text;
+    final language = ref.read(assistantLanguageProvider).code;
+    _handsFreeTurn = handsFree && prefix.isEmpty;
     setState(() => _isDictating = true);
-    final aiLang = ref.read(assistantLanguageProvider);
-    await speech.listen(
-      listenOptions: SpeechListenOptions(
-        localeId: speechLocale(aiLang.code),
-        partialResults: true,
-        listenMode: ListenMode.dictation,
-        pauseFor: handsFree ? const Duration(seconds: 2) : null,
-      ),
-      onSoundLevelChange: (level) {
-        if (run == _dictationRun) {
-          _dictationLevels.add(((level + 2) / 12).clamp(0, 1));
+
+    void failed(String reason) {
+      if (!current()) return;
+      unawaited(_cancelDictation());
+      setState(() {});
+      AppSnackBar.warning(context, reason);
+    }
+
+    try {
+      await Future.wait([cancelled, _playback.stop()]);
+      if (!current()) return;
+      final available = await speech.initialize(
+        options: [SpeechToText.androidNoBluetooth],
+      );
+      if (!current()) return;
+      if (!available) {
+        failed('Check microphone permission and speech recognition settings.');
+        return;
+      }
+
+      // SpeechToText is shared with Quick AI. initialize() only registers
+      // callbacks on the first call, so attach them for each new session.
+      _recognizer = speech;
+      speech.errorListener = (error) {
+        failed(
+          error.errorMsg.contains('no_match') ||
+                  error.errorMsg.contains('timeout')
+              ? 'I couldn’t hear that. Try again.'
+              : 'Voice input stopped. Check your microphone and language.',
+        );
+      };
+      speech.statusListener = (status) {
+        if (!current()) return;
+        if (status == 'done' || status == 'notListening') {
+          setState(() => _isDictating = false);
+          _dictationLevels.reset();
+          // Android can report notListening before the corrected final words.
+          // Only a final result may submit a hands-free turn.
+          if (status == 'done') {
+            _handsFreeTurn = false;
+            _recognizer = null;
+            speech.statusListener = null;
+            speech.errorListener = null;
+          }
         }
-      },
-      onResult: (res) {
-        if (!mounted || run != _dictationRun) return;
-        setState(() {
-          _inputCtrl.text = res.recognizedWords;
-          _inputCtrl.selection = TextSelection.collapsed(
-            offset: _inputCtrl.text.length,
+      };
+      await speech.listen(
+        listenOptions: SpeechListenOptions(
+          localeId: speechLocale(language),
+          partialResults: true,
+          listenMode: ListenMode.dictation,
+          pauseFor: handsFree ? const Duration(seconds: 2) : null,
+        ),
+        onSoundLevelChange: (level) {
+          if (current() && level.isFinite) {
+            _dictationLevels.add(((level + 2) / 12).clamp(0, 1));
+          }
+        },
+        onResult: (result) {
+          if (!current() || _inputCtrl.text != lastDraft) return;
+          final words = result.recognizedWords.trim();
+          if (words.isEmpty) return;
+          lastDraft = prefix.isEmpty ? words : '$prefix $words';
+          _inputCtrl.value = TextEditingValue(
+            text: lastDraft,
+            selection: TextSelection.collapsed(offset: lastDraft.length),
           );
-        });
-        if (handsFree &&
-            res.finalResult &&
-            res.recognizedWords.trim().isNotEmpty) {
-          unawaited(_send(null, true));
-        }
-      },
-    );
+          if (result.finalResult) {
+            final autoSend = _handsFreeTurn && !_sending;
+            unawaited(_cancelDictation());
+            setState(() {});
+            if (autoSend) unawaited(_send(null, true));
+          }
+        },
+      );
+    } catch (_) {
+      failed('Voice input is unavailable. Try again or type your question.');
+    }
   }
 
   Future<void> _openLiveTalk({bool startWithCamera = false}) async {
-    await ref.read(voiceServiceProvider.notifier).stop();
+    await Future.wait([_cancelDictation(), _playback.stop()]);
     if (!mounted) return;
+    setState(() {});
     await Navigator.of(context).push<void>(
       PageRouteBuilder<void>(
         transitionDuration: const Duration(milliseconds: 300),
@@ -735,7 +841,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   }
 
   void _startNewChat() {
-    ref.read(voiceServiceProvider.notifier).stop();
+    _resetInput();
     _messagesSub?.cancel();
     _messagesSub = null;
     setState(() {
@@ -755,9 +861,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       260.0,
       320.0,
     );
-    final drawerBg = isDark
-        ? const Color(0xFF0E1412)
-        : const Color(0xFFFDFEFE);
+    final drawerBg = isDark ? const Color(0xFF0E1412) : const Color(0xFFFDFEFE);
 
     return Drawer(
       width: drawerWidth,
@@ -857,8 +961,18 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(voiceServiceProvider, (_, next) {
+      if (next.status == VoiceStatus.error &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        AppSnackBar.warning(
+          context,
+          next.errorMessage ?? 'Voice playback failed. Try Listen again.',
+        );
+      }
+    });
     ref.listen<int>(_assistantHistoryRevisionProvider, (prev, next) {
       if (prev != null && prev != next && mounted) {
+        _resetInput();
         _messagesSub?.cancel();
         _messagesSub = null;
         setState(() {
@@ -870,9 +984,8 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     });
 
     final profile = ref.watch(activeProfileProvider);
-    if (profile != null &&
-        widget.initialMessagesOverride == null &&
-        _boundProfileId != profile.id) {
+    if (widget.initialMessagesOverride == null &&
+        _boundProfileId != (profile?.id ?? AiAgentRouter.generalChat.id)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _syncHistoryBinding();
       });
@@ -883,9 +996,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     final isDark = context.isDark;
     final primary = context.colors.primary;
 
-    final bgColor = isDark
-        ? const Color(0xFF070A09)
-        : const Color(0xFFF8FAF9);
+    final bgColor = isDark ? const Color(0xFF070A09) : const Color(0xFFF8FAF9);
 
     return Scaffold(
       key: _scaffoldKey,
@@ -1018,7 +1129,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                 const HecwaSparkleMark(size: 22, spinning: true),
                 const SizedBox(width: 12),
                 AppText(
-                  'Thinking…',
+                  _activityLabel,
                   variant: AppTextVariant.bodyMedium,
                   color: context.colors.onSurfaceVariant,
                 ),
@@ -1088,14 +1199,38 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _HecwaFormattedText(
+                        _HecwaAnswerReveal(
                           text: msg.text,
+                          animate: _revealingReplyId == msg.id,
+                          onFinished: () {
+                            if (!mounted || _revealingReplyId != msg.id) return;
+                            setState(() => _revealingReplyId = null);
+                            _scrollToBottom();
+                          },
                           baseStyle: AppText.resolveStyle(
                             context,
                             variant: AppTextVariant.bodyLarge,
                             height: 1.55,
                           ),
                         ),
+                        if (!msg.isEmergency && !msg.offTopicDeclined) ...[
+                          const SizedBox(height: 5),
+                          Text(
+                            switch (msg.searchStatus) {
+                              AssistantSearchStatus.grounded =>
+                                'Web sources verified',
+                              AssistantSearchStatus.unverified =>
+                                'Web result not verified',
+                              AssistantSearchStatus.needsTopic =>
+                                'Search needs a topic',
+                              null => 'No web search',
+                            },
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(
+                                  color: context.colors.onSurfaceVariant,
+                                ),
+                          ),
+                        ],
                         if (msg.searchSources.isNotEmpty) ...[
                           const SizedBox(height: 8),
                           Wrap(
@@ -1234,16 +1369,21 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                           : (isSpeakingThis
                                 ? LucideIcons.square
                                 : LucideIcons.volume2),
-                      label: isSpeakingThis ? 'Stop' : 'Listen',
+                      label: isSpeakingThis || isLoadingVoice
+                          ? 'Stop'
+                          : 'Listen',
                       active: isSpeakingThis,
-                      onTap: () => ref
-                          .read(voiceServiceProvider.notifier)
-                          .toggleSpeak(
-                            id: msg.id,
-                            text: msg.text,
-                            languageCode: aiLangCode,
-                            preferOffline: preferOfflineVoice,
-                          ),
+                      onTap: () async {
+                        await _cancelDictation();
+                        if (!mounted) return;
+                        setState(() {});
+                        await _playback.toggleSpeak(
+                          id: msg.id,
+                          text: msg.text,
+                          languageCode: aiLangCode,
+                          preferOffline: preferOfflineVoice,
+                        );
+                      },
                     ),
                     _InlineActionButton(
                       icon: LucideIcons.copy,
@@ -1840,6 +1980,39 @@ class _CareNavigationCard extends StatelessWidget {
 /// Renders AI replies cleanly without ever showing raw Markdown asterisks (`**`)
 /// or `#` headers. Converts `**bold**`, `*italic*`, `` `code` ``, `# headings`,
 /// and `- ` / `* ` bullets into clean styled `TextSpan`s using bundled IBM Plex Sans.
+class _HecwaAnswerReveal extends StatelessWidget {
+  const _HecwaAnswerReveal({
+    required this.text,
+    required this.animate,
+    required this.onFinished,
+    this.baseStyle,
+  });
+
+  final String text;
+  final bool animate;
+  final VoidCallback onFinished;
+  final TextStyle? baseStyle;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!animate || MediaQuery.disableAnimationsOf(context)) {
+      return _HecwaFormattedText(text: text, baseStyle: baseStyle);
+    }
+    final glyphs = text.characters.toList(growable: false);
+    final durationMs = (glyphs.length * 12).clamp(280, 1800);
+    return TweenAnimationBuilder<int>(
+      tween: IntTween(begin: 0, end: glyphs.length),
+      duration: Duration(milliseconds: durationMs),
+      curve: Curves.linear,
+      onEnd: onFinished,
+      builder: (context, visible, _) => _HecwaFormattedText(
+        text: visible >= glyphs.length ? text : glyphs.take(visible).join(),
+        baseStyle: baseStyle,
+      ),
+    );
+  }
+}
+
 class _HecwaFormattedText extends StatelessWidget {
   const _HecwaFormattedText({required this.text, this.baseStyle});
 

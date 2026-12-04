@@ -6,7 +6,8 @@ export interface ResolvedFoodPhoto {
   query: string;
 }
 
-const CACHE_COLLECTION = "food_photo_cache";
+// v1 stored resized Wikimedia URLs that can return HTTP 400. Start a clean cache.
+const CACHE_COLLECTION = "food_photo_cache_v2";
 const CACHE_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 const FETCH_TIMEOUT_MS = 3500;
 
@@ -103,8 +104,9 @@ async function fetchFromWikimedia(query: string): Promise<string | null> {
       thumbSrc.startsWith("https://") &&
       !/\.(svg|pdf|tif|tiff)(\?|$)/i.test(thumbSrc)
     ) {
-      // Request a crisp 720px thumbnail variant when Wikimedia thumbnail URL has /NNNpx-
-      return thumbSrc.replace(/\/\d+px-/, "/720px-");
+      // Wikimedia's REST thumbnail URL is already valid. Synthesizing another
+      // width can return HTTP 400 for files without that rendition.
+      return thumbSrc;
     }
   }
 

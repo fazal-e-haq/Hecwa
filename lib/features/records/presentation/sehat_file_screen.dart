@@ -22,7 +22,7 @@ import '../../../core/widgets/hecwa_illustration.dart';
 
 /// Screen 8 — Complete Airy Sehat File:
 /// - Vitals Tab: Interactive `fl_chart` trend graphs (Sugar, BP, HbA1c, Cholesterol)
-///   with clinical danger threshold lines, delta alerts, manual entry, and Glucometer/BP photo OCR.
+///   with clinical danger threshold lines, delta alerts, manual entry, and glucometer photo OCR.
 /// - Scans Tab: Chronological scan timeline with live keyword search, tap-to-open
 ///   full analysis, and one-tap delete (SQLite + Firestore + Storage).
 class SehatFileScreen extends ConsumerStatefulWidget {
@@ -108,17 +108,13 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
         profile,
         initialType: extracted?.type ?? _selectedVitalType,
         initialValue: extracted?.value,
-        initialSecondary: extracted?.secondaryValue,
         initialNote: extracted?.note ?? 'Photo reading verified',
         source: 'photo',
       );
     } catch (_) {
       if (mounted) {
         setState(() => _scanningMeter = false);
-        AppSnackBar.error(
-          context,
-          'Unable to access camera or photo library.',
-        );
+        AppSnackBar.error(context, 'Unable to access camera or photo library.');
       }
     }
   }
@@ -128,8 +124,7 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
       context: context,
       builder: (ctx) => AppBottomSheet(
         title: 'Delete Saved Scan?',
-        subtitle:
-            'This permanently deletes this scan record and image from this device, Cloud Firestore, and Firebase Storage.',
+        subtitle: 'This permanently deletes this scan record and image from this device, Cloud Firestore, and Firebase Storage.',
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -236,35 +231,42 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
                 borderRadius: BorderRadius.circular(999),
               ),
               child: Row(
-                children: _vitalTabs.map((item) {
-                  final selected = item.$1 == _selectedVitalType;
-                  return Expanded(
-                    child: GestureDetector(
-                      onTap: () => setState(() => _selectedVitalType = item.$1),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
-                        padding: const EdgeInsets.symmetric(vertical: 9),
-                        decoration: BoxDecoration(
-                          color: selected
-                              ? tokens.primarySoftTint
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(999),
+                children: _vitalTabs
+                    .where(
+                      (item) =>
+                          item.$1 != 'bp' || vitals.any((v) => v.type == 'bp'),
+                    )
+                    .map((item) {
+                      final selected = item.$1 == _selectedVitalType;
+                      return Expanded(
+                        child: GestureDetector(
+                          onTap: () =>
+                              setState(() => _selectedVitalType = item.$1),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 200),
+                            padding: const EdgeInsets.symmetric(vertical: 9),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? tokens.primarySoftTint
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            alignment: Alignment.center,
+                            child: AppText(
+                              item.$2,
+                              variant: AppTextVariant.labelSmall,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              color: selected
+                                  ? colors.primary
+                                  : tokens.textSecondary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                         ),
-                        alignment: Alignment.center,
-                        child: AppText(
-                          item.$2,
-                          variant: AppTextVariant.labelSmall,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          color: selected
-                              ? colors.primary
-                              : tokens.textSecondary,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  );
-                }).toList(),
+                      );
+                    })
+                    .toList(),
               ),
             ),
 
@@ -539,7 +541,6 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
                 );
               }),
           ],
-
         ],
       ),
     );
@@ -550,18 +551,14 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
     FamilyProfile profile, {
     String initialType = 'sugar',
     double? initialValue,
-    double? initialSecondary,
     String initialNote = '',
     String source = 'manual',
   }) async {
-    var type = initialType;
+    var type = initialType == 'bp' ? 'sugar' : initialType;
     final valueCtrl = TextEditingController(
       text: initialValue != null
           ? initialValue.toStringAsFixed(initialValue % 1 == 0 ? 0 : 1)
           : '',
-    );
-    final secondaryCtrl = TextEditingController(
-      text: initialSecondary != null ? initialSecondary.toInt().toString() : '',
     );
     final noteCtrl = TextEditingController(text: initialNote);
 
@@ -586,10 +583,6 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
                       child: AppText('Blood Sugar (mg/dL)'),
                     ),
                     DropdownMenuItem(
-                      value: 'bp',
-                      child: AppText('Blood Pressure (mmHg)'),
-                    ),
-                    DropdownMenuItem(
                       value: 'hba1c',
                       child: AppText('HbA1c (%)'),
                     ),
@@ -608,16 +601,8 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
                   keyboardType: const TextInputType.numberWithOptions(
                     decimal: true,
                   ),
-                  labelText: type == 'bp' ? 'Systolic (Top)' : 'Value',
+                  labelText: 'Value',
                 ),
-                if (type == 'bp') ...[
-                  const SizedBox(height: 12),
-                  AppTextField(
-                    controller: secondaryCtrl,
-                    keyboardType: TextInputType.number,
-                    labelText: 'Diastolic (Bottom)',
-                  ),
-                ],
                 const SizedBox(height: 12),
                 AppTextField(
                   controller: noteCtrl,
@@ -631,7 +616,6 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
                     if (val == null || val <= 0) return;
                     final now = DateTime.now().millisecondsSinceEpoch;
                     final unit = switch (type) {
-                      'bp' => 'mmHg',
                       'hba1c' => '%',
                       _ => 'mg/dL',
                     };
@@ -640,9 +624,6 @@ class _SehatFileScreenState extends ConsumerState<SehatFileScreen> {
                       profileId: profile.id,
                       type: type,
                       value: val,
-                      secondaryValue: type == 'bp'
-                          ? double.tryParse(secondaryCtrl.text.trim())
-                          : null,
                       unit: unit,
                       source: source,
                       note: noteCtrl.text.trim(),
@@ -695,9 +676,8 @@ class _VitalTrendChartCard extends StatelessWidget {
     final chartPoints = <VitalChartPoint>[
       for (final v in chronological)
         VitalChartPoint(
-          xLabel: DateFormat(
-            'd MMM',
-          ).format(DateTime.fromMillisecondsSinceEpoch(v.takenAt)),
+          xLabel: DateFormat('d MMM')
+              .format(DateTime.fromMillisecondsSinceEpoch(v.takenAt)),
           primaryY: v.value,
           secondaryY: vitalType == 'bp' ? v.secondaryValue : null,
         ),

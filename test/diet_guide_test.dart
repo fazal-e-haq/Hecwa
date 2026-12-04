@@ -1,3 +1,5 @@
+import 'package:go_router/go_router.dart';
+import 'package:hecwa/features/scan/presentation/report_feedback.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hecwa/core/ai/cloud_agent_service.dart';
@@ -139,7 +141,9 @@ void main() {
       expect(restored.limitAvoid, isNotEmpty);
       // Lipitor/Atorvastatin triggers grapefruit food-drug warning
       expect(
-        restored.limitAvoid.any((i) => i.name.toLowerCase().contains('grapefruit')),
+        restored.limitAvoid.any(
+          (i) => i.name.toLowerCase().contains('grapefruit'),
+        ),
         isTrue,
       );
       // Every item has full serving details
@@ -154,24 +158,24 @@ void main() {
     });
   });
 
-  group('Post-Scan Automatic Diet Generation & Interactive Food Guide Sheet', () {
-    late LocalDbMobile db;
+  group(
+    'Post-Scan Automatic Diet Generation & Interactive Food Guide Sheet',
+    () {
+      late LocalDbMobile db;
 
-    setUp(() async {
-      db = LocalDbMobile(
-        customDbPath: inMemoryDatabasePath,
-        assetLoader: (_) async => '[]',
-      );
-      await db.init();
-    });
+      setUp(() async {
+        db = LocalDbMobile(
+          customDbPath: inMemoryDatabasePath,
+          assetLoader: (_) async => '[]',
+        );
+        await db.init();
+      });
 
-    tearDown(() async {
-      await db.close();
-    });
+      tearDown(() async {
+        await db.close();
+      });
 
-    test(
-      'lab report scan persists scan, lab vitals, and updated personalized dietGuide',
-      () async {
+      test('lab report scan persists scan, lab vitals, and updated personalized dietGuide', () async {
         const profile = FamilyProfile(
           id: 'p_ammi',
           name: 'Ammi (Fatima)',
@@ -197,8 +201,14 @@ void main() {
 
         // 2. Lab vitals auto-extracted & stored
         final savedVitals = await db.getVitals(profile.id);
-        expect(savedVitals.any((v) => v.type == 'sugar' && v.value == 168), isTrue);
-        expect(savedVitals.any((v) => v.type == 'hba1c' && v.value == 7.4), isTrue);
+        expect(
+          savedVitals.any((v) => v.type == 'sugar' && v.value == 168),
+          isTrue,
+        );
+        expect(
+          savedVitals.any((v) => v.type == 'hba1c' && v.value == 7.4),
+          isTrue,
+        );
         expect(
           savedVitals.any((v) => v.type == 'cholesterol' && v.value == 212),
           isTrue,
@@ -213,9 +223,9 @@ void main() {
         expect(guide.fruits, isNotEmpty);
         expect(guide.fruits.first.portion, isNotEmpty);
         expect(guide.fruits.first.howToServe, isNotEmpty);
-      },
-    );
-  });
+      });
+    },
+  );
 
   group('Interactive Food Cards & Serving Guide Sheet Widgets', () {
     testWidgets(
@@ -253,7 +263,10 @@ void main() {
 
         // Home Quick Actions: circular Scan Report replaces Assistant & removes Scan list card
         expect(find.text('Scan report'), findsOneWidget);
-        expect(find.text('Scan prescription, lab report, or PDF'), findsNothing);
+        expect(
+          find.text('Scan prescription, lab report, or PDF'),
+          findsNothing,
+        );
         expect(find.text('Assistant'), findsNothing);
 
         // Home removes "Update with AI" next to Recommended Food & removes card numbering/indicators
@@ -382,6 +395,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        expect(find.text('01  What this report says'), findsOneWidget);
+        expect(find.text('02  Results, one by one'), findsOneWidget);
+        expect(find.text('03  What to review next'), findsOneWidget);
+        expect(find.text('Plain-Language Explanation'), findsNothing);
         expect(find.text('Recommended Food'), findsOneWidget);
         final cardFinder = find.text('Moong Daal & Whole-Wheat Roti');
         await tester.ensureVisible(cardFinder);
@@ -395,42 +412,41 @@ void main() {
       },
     );
 
-    test(
-      'shortAiSummary, shortPortion, visual glyphs & concise spoken audio stay brief for busy users',
-      () {
-        const profile = FamilyProfile(
-          id: 'p_ammi',
-          name: 'Ammi (Fatima)',
-          relation: 'Mother',
-          age: 62,
-          gender: 'Female',
-          preferredLanguage: 'en',
-          conditions: ['Type 2 Diabetes', 'Hypertension'],
-          updatedAt: 1700000000000,
-        );
-        final guide = OfflineDietEngine.buildPersonalizedGuide(
-          profile: profile,
-          activeMedications: const [],
-          recentVitals: const [],
-        );
+    test('shortAiSummary, shortPortion, visual glyphs & concise spoken audio stay brief for busy users', () {
+      const profile = FamilyProfile(
+        id: 'p_ammi',
+        name: 'Ammi (Fatima)',
+        relation: 'Mother',
+        age: 62,
+        gender: 'Female',
+        preferredLanguage: 'en',
+        conditions: ['Type 2 Diabetes', 'Hypertension'],
+        updatedAt: 1700000000000,
+      );
+      final guide = OfflineDietEngine.buildPersonalizedGuide(
+        profile: profile,
+        activeMedications: const [],
+        recentVitals: const [],
+      );
 
-        for (final item in guide.allItems) {
-          expect(item.shortAiSummary, isNotEmpty);
-          expect(item.shortAiSummary.length, lessThanOrEqualTo(95));
-          expect(item.shortPortion, isNotEmpty);
-          expect(foodVisualGlyph(item), isNotEmpty);
-          expect(FoodPhotoCatalog.instantUrlFor(item), isNotNull);
-          expect(FoodPhotoCatalog.themeFor(item).baseColor, isA<Color>());
-          // Spoken summary stays short & high-signal (~10-15s) instead of long paragraphs.
-          final spoken = item.toShortSpokenSummary();
-          expect(spoken, isNotEmpty);
-          expect(spoken.length, lessThanOrEqualTo(320));
-        }
-      },
-    );
+      for (final item in guide.allItems) {
+        expect(item.shortAiSummary, isNotEmpty);
+        expect(item.shortAiSummary.length, lessThanOrEqualTo(95));
+        expect(item.shortPortion, isNotEmpty);
+        expect(foodVisualGlyph(item), isNotEmpty);
+        // Offline guides fetch verified photos asynchronously instead of using
+        // broken hardcoded Wikimedia thumbnail links.
+        expect(FoodPhotoCatalog.instantUrlFor(item), isNull);
+        expect(FoodPhotoCatalog.themeFor(item).baseColor, isA<Color>());
+        // Spoken summary stays short & high-signal (~10-15s) instead of long paragraphs.
+        final spoken = item.toShortSpokenSummary();
+        expect(spoken, isNotEmpty);
+        expect(spoken.length, lessThanOrEqualTo(320));
+      }
+    });
 
     testWidgets(
-      'ScanHubScreen renders clean studio UX with document mode selector and samples in Dark + Bara Text',
+      'Scan history sorts, flags and reopens older reports on a small screen',
       (tester) async {
         SharedPreferences.setMockInitialValues({
           'hecwa_lang': 'en',
@@ -442,37 +458,88 @@ void main() {
         tester.view.devicePixelRatio = 1.0;
         addTearDown(() => tester.view.resetPhysicalSize());
 
+        ScanRecord record(int n, List<String> statuses) => ScanRecord(
+          id: 's$n',
+          profileId: 'p_ammi',
+          type: 'lab',
+          extracted: {
+            'clinicOrLabName': 'Clinic $n',
+            'labTests': [
+              for (final flag in statuses)
+                {
+                  'status': flag,
+                  'patientValue': '5',
+                  'referenceRange': '3–8',
+                  'testName': 'Test',
+                },
+            ],
+          },
+          safety: {'overallLevel': 'safe'},
+          createdAt: n,
+          updatedAt: n,
+          summaryEn: 'Explanation $n',
+          summaryLocalized: '',
+        );
+        final reports = [
+          record(1, ['Normal']),
+          record(3, ['Borderline', 'Normal']),
+          record(2, ['Normal', 'High-Risk']),
+        ];
+        expect(
+          ReportStatus.of(DocumentAnalysisResult.fromScanRecord(record(0, []))),
+          ReportStatus.review,
+        );
+        final router = GoRouter(
+          initialLocation: '/scan',
+          routes: [
+            GoRoute(path: '/scan', builder: (_, _) => const ScanHubScreen()),
+            GoRoute(
+              path: '/scan/result',
+              builder: (_, _) => const ScanResultScreen(),
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
               sharedPrefsProvider.overrideWithValue(prefs),
+              activeProfileScansProvider.overrideWith((ref) async => reports),
               connectivityOnlineProvider.overrideWith(
                 (ref) => Stream.value(true),
               ),
               familyProfilesProvider.overrideWith(_SeededFamilyNotifier.new),
             ],
-            child: MaterialApp(
+            child: MaterialApp.router(
               theme: AppTheme.dark(),
               builder: (ctx, child) => MediaQuery(
-                data: MediaQuery.of(ctx).copyWith(
-                  textScaler: const TextScaler.linear(1.28),
-                ),
+                data: MediaQuery.of(ctx)
+                    .copyWith(textScaler: const TextScaler.linear(1.28)),
                 child: child!,
               ),
-              home: const ScanHubScreen(),
+              routerConfig: router,
             ),
           ),
         );
         await tester.pumpAndSettle();
 
         expect(find.text('Scan for Ammi'), findsOneWidget);
-        expect(find.text('Auto'), findsOneWidget);
-        expect(find.text('Prescription'), findsOneWidget);
-        expect(find.text('Lab Report'), findsOneWidget);
-
-        // Switching document type mode works cleanly with zero exceptions.
-        await tester.tap(find.text('Lab Report'));
+        expect(find.text('Auto'), findsNothing);
+        expect(find.text('Needs review'), findsOneWidget);
+        expect(find.text('Flagged result'), findsOneWidget);
+        expect(find.text('No flags found'), findsOneWidget);
+        expect(find.text('Listen'), findsNWidgets(3));
+        final older = find.text('Lab report · Clinic 1');
+        expect(
+          tester.getTopLeft(find.text('Lab report · Clinic 3')).dy,
+          lessThan(tester.getTopLeft(older).dy),
+        );
+        await tester.ensureVisible(older);
+        await tester.tap(older);
         await tester.pumpAndSettle();
+        expect(find.text('Explanation 1'), findsOneWidget);
+        expect(find.text('Listen'), findsOneWidget);
+        expect(find.text('No flags found'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

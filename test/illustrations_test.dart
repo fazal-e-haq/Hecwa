@@ -78,8 +78,8 @@ void main() {
                                           'Scan and understand',
                                         HecwaArtwork.safety =>
                                           'Compare medicines',
-                                        HecwaArtwork.offline =>
-                                          'Chat without Wi-Fi',
+                                        HecwaArtwork.live =>
+                                          'Talk about your health',
                                         HecwaArtwork.welcome => 'Welcome',
                                         HecwaArtwork.family =>
                                           'Care for your family',

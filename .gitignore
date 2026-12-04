@@ -52,3 +52,6 @@ app.*.map.json
 functions/node_modules/
 functions/lib/
 functions/.env
+
+# Local APK distribution binaries (hosted externally on Drive)
+web/downloads/*.apk

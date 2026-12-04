@@ -29,14 +29,11 @@ class FoodCardVisualTheme {
   );
 }
 
-/// Option B Photo Catalog + On-Demand Cloud Resolver + Local Cache.
+/// On-demand photo resolver with a local URL cache.
 ///
 /// 1. Uses `item.imageUrl` returned directly by `generateDietGuide` (which caches
 ///    Pexels / Unsplash / Wikimedia Commons URLs in Firestore `food_photo_cache`).
-/// 2. Falls back immediately to curated Wikimedia Commons URLs for common Pakistani
-///    & everyday fruits, vegetables, cooked dishes, and limit foods so offline-seeded
-///    profiles show real photos with zero delay.
-/// 3. For any unseen food name, calls Firebase `resolveFoodPhoto` once and caches
+/// 2. For a food without a direct URL, calls Firebase `resolveFoodPhoto` and caches
 ///    the resolved URL locally in memory + `SharedPreferences`.
 class FoodPhotoCatalog {
   FoodPhotoCatalog._();
@@ -62,7 +59,9 @@ class FoodPhotoCatalog {
           .withSaturation(hsl.saturation.clamp(0.38, 0.78))
           .toColor();
       final end = HSLColor.fromColor(safeBase)
-          .withLightness((hsl.lightness.clamp(0.26, 0.44) + 0.09).clamp(0.32, 0.52))
+          .withLightness(
+            (hsl.lightness.clamp(0.26, 0.44) + 0.09).clamp(0.32, 0.52),
+          )
           .toColor();
       return FoodCardVisualTheme(
         baseColor: safeBase,
@@ -143,7 +142,17 @@ class FoodPhotoCatalog {
     }
 
     // Cooked meals
-    if (_hasAny(n, ['daal', 'dal', 'lentil', 'khichdi', 'oats', 'daliya', 'barley', 'roti', 'chana'])) {
+    if (_hasAny(n, [
+      'daal',
+      'dal',
+      'lentil',
+      'khichdi',
+      'oats',
+      'daliya',
+      'barley',
+      'roti',
+      'chana',
+    ])) {
       return const FoodCardVisualTheme(
         baseColor: Color(0xFFAD7116),
         gradientEnd: Color(0xFFD09128),
@@ -166,7 +175,19 @@ class FoodPhotoCatalog {
     }
 
     // Vegetables & defaults
-    if (_hasAny(n, ['palak', 'spinach', 'saag', 'salad', 'kachumber', 'cucumber', 'karela', 'bhindi', 'lauki', 'tinda', 'broccoli'])) {
+    if (_hasAny(n, [
+      'palak',
+      'spinach',
+      'saag',
+      'salad',
+      'kachumber',
+      'cucumber',
+      'karela',
+      'bhindi',
+      'lauki',
+      'tinda',
+      'broccoli',
+    ])) {
       return const FoodCardVisualTheme(
         baseColor: Color(0xFF137F6E),
         gradientEnd: Color(0xFF1FA692),
@@ -201,7 +222,7 @@ class FoodPhotoCatalog {
   /// Synchronously resolves the best known photo URL for [item] from:
   /// 1. `item.imageUrl` (from Cloud `generateDietGuide` / Firestore)
   /// 2. In-memory cache from previous `resolveFoodPhoto` calls
-  /// 3. Built-in curated Wikimedia Commons real food photo index
+  /// The server returns verified image URLs; old hardcoded thumbnails can fail.
   static String? instantUrlFor(FoodRecommendationItem item) {
     final direct = item.imageUrl?.trim();
     if (direct != null && direct.startsWith('https://')) {
@@ -214,25 +235,22 @@ class FoodPhotoCatalog {
       return cached;
     }
 
-    final haystack = '${item.imageQuery ?? ''} ${item.name}'.toLowerCase();
-    for (final entry in _curatedPhotos) {
-      if (_hasAny(haystack, entry.keywords)) {
-        return entry.url;
-      }
-    }
     return null;
   }
 
   /// Resolves a photo URL asynchronously if [instantUrlFor] returned null:
   /// checks SharedPreferences cache, then calls Firebase `resolveFoodPhoto`
   /// (which caches in Firestore `food_photo_cache` for all users).
-  static Future<String?> resolvePhotoUrl(FoodRecommendationItem item) async {
-    final instant = instantUrlFor(item);
+  static Future<String?> resolvePhotoUrl(
+    FoodRecommendationItem item, {
+    bool forceLookup = false,
+  }) async {
+    final instant = forceLookup ? null : instantUrlFor(item);
     if (instant != null) return instant;
 
     await _ensurePrefsLoaded();
     final key = _cacheKey(item);
-    if (_memoryCache.containsKey(key)) return _memoryCache[key];
+    if (!forceLookup && _memoryCache.containsKey(key)) return _memoryCache[key];
     if (disableCloudLookup) return null;
 
     return _inflight.putIfAbsent(key, () async {
@@ -241,9 +259,8 @@ class FoodPhotoCatalog {
             ? item.imageQuery!.trim()
             : item.name.trim();
         if (query.isEmpty) return null;
-        final callable = FirebaseFunctions.instanceFor(
-          region: 'us-central1',
-        ).httpsCallable('resolveFoodPhoto');
+        final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
+            .httpsCallable('resolveFoodPhoto');
         final res = await callable
             .call<Map<String, dynamic>>({'query': query})
             .timeout(const Duration(seconds: 6));
@@ -309,160 +326,4 @@ class FoodPhotoCatalog {
     final value = int.tryParse('FF$clean', radix: 16);
     return value != null ? Color(value) : null;
   }
-
-  /// Curated real Wikimedia Commons photography for common Pakistani & everyday
-  /// fruits, vegetables, cooked dishes, and limit items (instant preview on first load).
-  static const List<_CuratedFoodPhoto> _curatedPhotos = [
-    // Fruits
-    _CuratedFoodPhoto(
-      ['guava', 'amrood', 'امرود'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/0/02/Guava_ID.jpg/640px-Guava_ID.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['apple', 'saib', 'سیب'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/1/15/Red_Apple.jpg/640px-Red_Apple.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['pomegranate', 'anaar', 'انار'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/6/6a/Pomegranate_Juice_%282019%29.jpg/640px-Pomegranate_Juice_%282019%29.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['grapefruit', 'chakotra'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/d/d0/Citrus_paradisi_%28Grapefruit%2C_pink%29_white_bg.jpg/640px-Citrus_paradisi_%28Grapefruit%2C_pink%29_white_bg.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['banana', 'kela', 'کیلا'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/8/8a/Banana-Single.jpg/640px-Banana-Single.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['orange', 'kinnow', 'citrus', 'مالٹا'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/c/c4/Orange-Fruit-Pieces.jpg/640px-Orange-Fruit-Pieces.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['papaya', 'papita'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/6/6b/Papaya_cross_section_BNC.jpg/640px-Papaya_cross_section_BNC.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['berr', 'strawberr', 'blueberr'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/2/29/PerfectStrawberry.jpg/640px-PerfectStrawberry.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['mango', 'aam', 'آم'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/9/90/Hapus_Mango.jpg/640px-Hapus_Mango.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['pear', 'nashpati'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/c/cf/Pears.jpg/640px-Pears.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['kiwi'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/d/d3/Kiwi_aka.jpg/640px-Kiwi_aka.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['pineapple', 'ananas'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/c/cb/Pineapple_and_cross_section.jpg/640px-Pineapple_and_cross_section.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['avocado'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/c/c9/Avocado_Hass_-_single_and_halved.jpg/640px-Avocado_Hass_-_single_and_halved.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['peach', 'aaru'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/9/9e/Autumn_Red_peaches.jpg/640px-Autumn_Red_peaches.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['watermelon', 'tarbooz'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/4/47/Taiwan_2009_Tainan_City_Organic_Farm_Watermelon_FRD_7962.jpg/640px-Taiwan_2009_Tainan_City_Organic_Farm_Watermelon_FRD_7962.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['date', 'khajoor'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/4/4c/Dates005.jpg/640px-Dates005.jpg',
-    ),
-    // Cooked dishes
-    _CuratedFoodPhoto(
-      ['moong', 'daal', 'dal', 'lentil', 'دال'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/8/88/Dal_tadka.jpg/640px-Dal_tadka.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['oats', 'daliya', 'barley', 'porridge', 'دلیہ'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/b/be/Oatmeal_with_blueberries.jpg/640px-Oatmeal_with_blueberries.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['khichdi'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/5/59/Khichdi_served.jpg/640px-Khichdi_served.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['dahi', 'yogurt', 'curd', 'دہی'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/e/ea/Turkish_strained_yogurt.jpg/640px-Turkish_strained_yogurt.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['fish', 'salmon', 'مچھلی'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/4/49/Grilled_salmon.jpg/640px-Grilled_salmon.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['chicken', 'yakhni', 'salan', 'مرغی'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3c/Chicken_makhani.jpg/640px-Chicken_makhani.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['roti', 'chapati'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/f/fe/Chapati_roll.jpg/640px-Chapati_roll.jpg',
-    ),
-    // Vegetables
-    _CuratedFoodPhoto(
-      ['palak', 'spinach', 'saag', 'پالک'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/f/fe/Spinach_leaves.jpg/640px-Spinach_leaves.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['salad', 'kachumber', 'cucumber', 'سلاد'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/9/94/Salad_platter.jpg/640px-Salad_platter.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['karela', 'bitter'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/5/58/Bitter_melon.jpg/640px-Bitter_melon.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['bhindi', 'okra'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/9/95/Hong_Kong_Okra_Aug_25_2012.JPG/640px-Hong_Kong_Okra_Aug_25_2012.JPG',
-    ),
-    _CuratedFoodPhoto(
-      ['lauki', 'gourd', 'tinda'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/e/e7/Lagenaria_siceraria_fruits.jpg/640px-Lagenaria_siceraria_fruits.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['carrot', 'gajar'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/a/a2/Vegetable-Carrot-Bundle-wStalks.jpg/640px-Vegetable-Carrot-Bundle-wStalks.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['broccoli'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/0/03/Broccoli_and_cross_section_edit.jpg/640px-Broccoli_and_cross_section_edit.jpg',
-    ),
-    // Limit / Avoid items
-    _CuratedFoodPhoto(
-      ['chai', 'tea', 'چائے'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/0/04/Masala_Chai.JPG/640px-Masala_Chai.JPG',
-    ),
-    _CuratedFoodPhoto(
-      ['mithai', 'sweet', 'sugar', 'bakery', 'مٹھائی'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/8/88/Gulab_jamun_%28Gibraltar%2C_November_2020%29.jpg/640px-Gulab_jamun_%28Gibraltar%2C_November_2020%29.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['paratha', 'puri', 'پراٹھا'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/5/54/Aloo_Paratha_also_known_as_Batatay_Jo_Phulko.jpg/640px-Aloo_Paratha_also_known_as_Batatay_Jo_Phulko.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['samosa', 'pakora', 'fried'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/c/cb/Samosachutney.jpg/640px-Samosachutney.jpg',
-    ),
-    _CuratedFoodPhoto(
-      ['achaar', 'pickle', 'salt', 'sodium', 'اچار'],
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3c/Mango_pickle.jpg/640px-Mango_pickle.jpg',
-    ),
-  ];
-}
-
-class _CuratedFoodPhoto {
-  const _CuratedFoodPhoto(this.keywords, this.url);
-
-  final List<String> keywords;
-  final String url;
 }

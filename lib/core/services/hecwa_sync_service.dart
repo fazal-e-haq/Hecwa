@@ -12,6 +12,11 @@ import 'tracker_and_vital_analytics.dart';
 /// under `users/{uid}/profiles/{profileId}/...`, draining `is_synced = 0` queues
 /// upon reconnect, and streaming Web↔Android medication updates in real time.
 class HecwaSyncService {
+  // Firestore can wait indefinitely for server acknowledgement when offline.
+  // Chat commands have already saved these rows locally, so leave them queued
+  // for syncPendingRecords if the acknowledgement takes too long.
+  static const _writeTimeout = Duration(seconds: 2);
+
   HecwaSyncService({
     required LocalDbRepository localDb,
     FirebaseFirestore? firestore,
@@ -308,7 +313,8 @@ class HecwaSyncService {
             .doc(record.profileId)
             .collection('memories')
             .doc(record.id)
-            .set(record.toFirestore(), SetOptions(merge: true));
+            .set(record.toFirestore(), SetOptions(merge: true))
+            .timeout(_writeTimeout);
         await _localDb.markRecordSynced('health_memories', record.id);
         return record.copyWith(isSynced: true);
       } catch (e) {
@@ -381,7 +387,8 @@ class HecwaSyncService {
     try {
       await _profilesCol(
         uid,
-      ).doc(stamped.id).set(stamped.toFirestore(), SetOptions(merge: true));
+      ).doc(stamped.id).set(stamped.toFirestore(), SetOptions(merge: true))
+          .timeout(_writeTimeout);
       await _localDb.markRecordSynced('profiles', stamped.id);
     } catch (e) {
       debugPrint('Profile queued for offline sync: $e');
@@ -433,7 +440,8 @@ class HecwaSyncService {
           .doc(stamped.profileId)
           .collection('medications')
           .doc(stamped.id)
-          .set(stamped.toFirestore(), SetOptions(merge: true));
+          .set(stamped.toFirestore(), SetOptions(merge: true))
+          .timeout(_writeTimeout);
       await _localDb.markRecordSynced('medications', stamped.id);
     } catch (e) {
       debugPrint('Medication queued for offline sync: $e');
@@ -513,9 +521,10 @@ class HecwaSyncService {
         uid,
       ).doc(stamped.profileId).collection('doseLogs').doc(stamped.id);
       if (stamped.status == 'pending') {
-        await docRef.delete();
+        await docRef.delete().timeout(_writeTimeout);
       } else {
-        await docRef.set(stamped.toFirestore(), SetOptions(merge: true));
+        await docRef.set(stamped.toFirestore(), SetOptions(merge: true))
+            .timeout(_writeTimeout);
       }
       await _localDb.markRecordSynced('dose_logs', stamped.id);
     } catch (e) {
@@ -537,7 +546,8 @@ class HecwaSyncService {
           .doc(stamped.profileId)
           .collection('vitals')
           .doc(stamped.id)
-          .set(stamped.toFirestore(), SetOptions(merge: true));
+          .set(stamped.toFirestore(), SetOptions(merge: true))
+          .timeout(_writeTimeout);
       await _localDb.markRecordSynced('vitals', stamped.id);
     } catch (e) {
       debugPrint('Vital queued for offline sync: $e');

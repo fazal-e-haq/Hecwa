@@ -89,7 +89,7 @@ void main() {
           doseCode: '1+0+1',
           times: const ['08:00', '20:00'],
           withFood: 'after_food',
-          startDate: nowMs,
+          startDate: twoDaysAgo.millisecondsSinceEpoch,
           stock: 5, // Low stock (<= 7)
           active: true,
           updatedAt: nowMs,

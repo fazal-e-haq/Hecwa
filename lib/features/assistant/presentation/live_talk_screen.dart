@@ -4,10 +4,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
-import '../../../core/ai/health_memory_engine.dart';
+import '../../../core/ai/ai_agent_router.dart';
+import '../../../core/ai/assistant_models.dart';
 import '../../../core/ai/hecwa_agent_toolkit.dart';
 import '../../../core/ai/live_health_session.dart';
+import '../../../core/database/local_db_repository.dart';
 import '../../../core/localization/hecwa_l10n.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/theme/hecwa_colors.dart';
@@ -35,16 +38,19 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
   final _levels = VoiceLevels();
   final _cameraKey = GlobalKey<LiveCameraViewState>();
   final _turns = <({String text, bool user})>[];
+  List<AssistantSource> _sources = const [];
 
   LiveHealthSession? _live;
+  Future<void>? _closing;
   bool _connecting = false;
   late bool _camera = widget.startWithCamera;
   bool _micMuted = false;
   bool _speakerMuted = false;
   bool _showCaptions = true;
   int _sessionId = 0;
-  String _status = 'Ready to talk';
+  String _status = 'Connecting…';
   String? _error;
+  bool _greetedThisVisit = false;
 
   bool get _active => _live != null;
 
@@ -52,9 +58,9 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (widget.startWithCamera) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (widget.startWithCamera) {
         final canCamera =
             !kIsWeb &&
             (defaultTargetPlatform == TargetPlatform.android ||
@@ -64,17 +70,19 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
             _camera = false;
             _error = 'Live camera is available on Android and iOS devices. You can still use Live Voice here.';
           });
-          return;
         }
-        unawaited(_start());
-      });
-    }
+      }
+      unawaited(_start());
+    });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive) {
+    // System microphone and camera permission dialogs briefly make the
+    // visible app inactive. Release media as soon as the app is hidden.
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
       unawaited(_stop());
     }
   }
@@ -87,38 +95,15 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
     super.dispose();
   }
 
-  String _buildPatientContext() {
-    final profile = ref.read(activeProfileProvider);
-    if (profile == null) return '';
-    final meds =
-        ref.read(activeProfileMedicationsProvider).valueOrNull ?? const [];
-    final memories =
-        ref.read(activeProfileHealthMemoriesProvider).valueOrNull ?? const [];
-    final activeMeds = meds
-        .where((m) => m.active)
-        .take(5)
-        .map((m) => '${m.brand} (${m.salt} ${m.strength}, ${m.doseCode})')
-        .join('; ');
-    final memoryNote = HealthMemoryEngine.formatMemoriesForPrompt(
-      memories,
-      maxItems: 4,
-    );
-    return 'Patient: ${profile.name} (${profile.relation}, Age ${profile.age}, ${profile.gender}). '
-        'Conditions: ${profile.conditions.isEmpty ? 'None' : profile.conditions.join(', ')}. '
-        'Allergies: ${profile.allergies.isEmpty ? 'None' : profile.allergies.join(', ')}. '
-        'Active medicines: ${activeMeds.isEmpty ? 'None' : activeMeds}. '
-        'Saved memories: $memoryNote.';
-  }
-
   Future<void> _start() async {
     if (_active || _connecting) return;
     final online = ref.read(connectivityOnlineProvider).valueOrNull ?? true;
     final lang = ref.read(assistantLanguageProvider);
-    final profile = ref.read(activeProfileProvider);
     final run = ++_sessionId;
 
     if (!online) {
       setState(() {
+        _camera = false;
         _error = 'Live Voice requires an internet connection. Please connect to Wi-Fi or mobile data and try again.';
       });
       return;
@@ -126,14 +111,18 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
 
     setState(() {
       _turns.clear();
+      _sources = const [];
       _connecting = true;
       _error = null;
       _micMuted = false;
-      _speakerMuted = false;
-      _status = 'Connecting live voice…';
+      _status = 'Connecting…';
     });
 
     try {
+      if (_closing != null) {
+        await _closing;
+        if (run != _sessionId) return;
+      }
       final session = ref.read(liveHealthSessionFactoryProvider)(
         onCaption: (text, user, newTurn) => _append(run, text, user, newTurn),
         onLevel: (level) {
@@ -148,50 +137,131 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
           setState(() => _status = state);
         }
       };
-      session.onToolCall = (toolName, _) async {
+      session.onToolCall = (toolName, args) async {
         if (!mounted ||
             run != _sessionId ||
-            profile == null ||
-            ref.read(activeProfileProvider)?.id != profile.id ||
             !canExecuteLiveHealthTool(toolName)) {
           return {'ok': false, 'error': 'Live profile or action unavailable'};
         }
+        if (toolName == livePublicHealthSearchTool) {
+          final query = (args['query'] as String?)?.trim() ?? '';
+          if (query.isEmpty ||
+              query.length > 100 ||
+              HealthTopicGuard.isClearlyOffTopic(query)) {
+            setState(() => _status = 'Please say a health topic');
+            return {
+              'ok': false,
+              'error': 'Ask for one short public health topic.',
+            };
+          }
+          setState(() {
+            _sources = const [];
+            _status = 'I’m searching…';
+          });
+          try {
+            final result = await ref
+                .read(aiAgentRouterProvider)
+                .sendMessage(
+                  message: 'search $query',
+                  profile: AiAgentRouter.generalChat,
+                  languageCode: lang.code,
+                  history: const [],
+                  isOnline: true,
+                );
+            if (!mounted || run != _sessionId) {
+              return {'ok': false, 'error': 'Live session ended'};
+            }
+            final grounded =
+                result.searchStatus == AssistantSearchStatus.grounded &&
+                result.searchSources.isNotEmpty;
+            setState(() {
+              _sources = grounded ? result.searchSources : const [];
+              _status = grounded
+                  ? 'I found trusted sources'
+                  : 'I couldn’t verify that';
+            });
+            return {
+              'ok': grounded,
+              'answer': result.text,
+              'sources': [
+                for (final source in result.searchSources) source.toMap(),
+              ],
+              if (!grounded)
+                'error': 'No verified public source was available.',
+            };
+          } catch (_) {
+            if (mounted && run == _sessionId) {
+              setState(() {
+                _sources = const [];
+                _status = 'I couldn’t search right now';
+              });
+            }
+            return {
+              'ok': false,
+              'error': 'Public health search is unavailable right now.',
+            };
+          }
+        }
+        final profile = ref.read(activeProfileProvider);
+        if (profile == null) {
+          return {'ok': false, 'error': 'No profile selected'};
+        }
         try {
           final toolkit = ref.read(hecwaAgentToolkitProvider);
-          final res = await toolkit.executeTool(
-            name: toolName,
-            args: const {},
-            activeProfile: profile,
-            languageCode: lang.code,
-          );
+          final db = ref.read(localDbProvider);
+          final rawQuery = (args['query'] as String?)?.trim() ?? '';
+          final query = rawQuery.isEmpty || rawQuery.length > 160
+              ? 'selected profile health overview'
+              : rawQuery;
+          final (rag, vitals, family) = await (
+            toolkit.ragEngine.retrieve(
+              query: query,
+              profile: profile,
+              maxChars: 2200,
+            ),
+            db.getVitals(profile.id),
+            db.getProfiles(),
+          ).wait;
           if (!mounted ||
               run != _sessionId ||
               ref.read(activeProfileProvider)?.id != profile.id) {
             return {'ok': false, 'error': 'Live profile changed'};
           }
-          final summary = res.responseMap['activeProfileSummary'];
-          if (!res.ok || summary is! String || summary.trim().isEmpty) {
+          final summary = rag.promptContext;
+          if (summary.trim().isEmpty) {
             return {
               'ok': false,
               'error': 'No selected-profile overview available',
             };
           }
-          // The shared toolkit may also return other members' metadata.
-          // Live only needs the selected person's records.
-          return {'ok': true, 'activeProfileSummary': summary};
+          return {
+            'ok': true,
+            'activeProfileName': profile.name,
+            'activeProfileSummary': summary,
+            'familyMembers': [
+              for (final member in family)
+                '${member.name} (${member.relation})',
+            ],
+            'latestVitals': latestLiveVitals(vitals, profile.id),
+          };
         } catch (_) {
           return {'ok': false, 'error': 'Could not read health records'};
         }
       };
       _live = session;
+      if (_speakerMuted) session.setSpeakerMuted(true);
+      // Read records on request through the tool instead of attaching
+      // potentially stale cached records to every connection attempt.
       await session.start(
         lang.englishName,
-        patientContext: _buildPatientContext(),
+        greetOnConnect: !_greetedThisVisit,
+        openingGreeting: openingLiveGreeting(lang.code),
       );
       if (run != _sessionId) return;
       setState(() {
+        _greetedThisVisit = true;
         _connecting = false;
-        _status = 'Listening…';
+        if (_status == 'Connecting…') _status = 'Listening…';
       });
     } catch (error) {
       if (run != _sessionId) return;
@@ -206,6 +276,9 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
     if (!mounted || run != _sessionId || text.isEmpty) return;
     setState(() {
       if (newTurn || _turns.isEmpty || _turns.last.user != user) {
+        if (user) {
+          _sources = const [];
+        }
         _turns.add((text: text, user: user));
         if (_turns.length > 6) _turns.removeAt(0);
       } else {
@@ -226,25 +299,26 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
         _connecting = false;
         _camera = false;
         _turns.clear();
+        _sources = const [];
         _micMuted = false;
-        _speakerMuted = false;
-        _status = 'Ready to talk';
+        _status = 'Tap the mic to reconnect';
         if (error != null) _error = error;
       });
     }
     _levels.reset();
     if (live != null) {
-      await live.close();
+      _closing = live.close();
+      await _closing;
+      _closing = null;
     }
   }
 
   void _toggleCamera() {
-    if (!_active) {
-      setState(() => _camera = !_camera);
-      unawaited(_start());
-      return;
-    }
-    setState(() => _camera = !_camera);
+    setState(() {
+      _error = null;
+      _camera = !_camera;
+    });
+    if (_camera && !_active) unawaited(_start());
   }
 
   void _toggleMicMute() {
@@ -385,6 +459,14 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(activeProfileProvider.select((profile) => profile?.id), (
+      previous,
+      next,
+    ) {
+      if ((_active || _connecting) && previous != null && previous != next) {
+        unawaited(_stop(error: 'Family member changed. Start a new call.'));
+      }
+    });
     final aiLang = ref.watch(assistantLanguageProvider);
     final isDark = context.isDark;
     final primary = context.colors.primary;
@@ -395,12 +477,6 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
         !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.android ||
             defaultTargetPlatform == TargetPlatform.iOS);
-
-    final primaryActionLabel = _connecting
-        ? 'Cancel connection'
-        : _active
-        ? 'End conversation'
-        : 'Start conversation';
 
     final latestTurn = _turns.isNotEmpty ? _turns.last : null;
     final lowerStatus = _status.toLowerCase();
@@ -576,9 +652,11 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
                                   readLevel: () => _levels.samples.isEmpty
                                       ? 0.0
                                       : _levels.samples.last,
-                                  onTap: (_active || _connecting)
-                                      ? () => _stop()
-                                      : _start,
+                                ),
+                                const SizedBox(height: 20),
+                                _LiveActivityLabel(
+                                  status: _status,
+                                  color: context.colors.onSurfaceVariant,
                                 ),
                                 if (_error != null) ...[
                                   const SizedBox(height: 18),
@@ -604,6 +682,15 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
                           ),
                         ),
                 ),
+
+                if (showCameraFullBleed)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: _LiveActivityLabel(
+                      status: _status,
+                      color: Colors.white,
+                    ),
+                  ),
 
                 // Floating Translucent Caption Card
                 if (_showCaptions && latestTurn != null)
@@ -635,15 +722,17 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          AppText(
-                            latestTurn.user ? 'You' : 'Hecwa',
-                            variant: AppTextVariant.labelSmall,
-                            color: showCameraFullBleed
-                                ? const Color(0xFF6EE7B7)
-                                : primary,
-                            fontWeight: FontWeight.w700,
-                          ),
-                          const SizedBox(height: 4),
+                          if (latestTurn.user) ...[
+                            AppText(
+                              'You',
+                              variant: AppTextVariant.labelSmall,
+                              color: showCameraFullBleed
+                                  ? const Color(0xFF6EE7B7)
+                                  : primary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                            const SizedBox(height: 4),
+                          ],
                           Directionality(
                             textDirection: liveCaptionDirection(
                               latestTurn.text,
@@ -651,17 +740,29 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
                             ),
                             child: SizedBox(
                               width: double.infinity,
-                              child: AppText(
-                                latestTurn.text,
-                                variant: AppTextVariant.bodyLarge,
-                                textAlign: TextAlign.start,
-                                maxLines: 3,
-                                overflow: TextOverflow.ellipsis,
-                                color: showCameraFullBleed
-                                    ? Colors.white
-                                    : context.colors.onSurface,
-                                height: 1.4,
-                              ),
+                              child: latestTurn.user
+                                  ? AppText(
+                                      latestTurn.text,
+                                      variant: AppTextVariant.bodyLarge,
+                                      textAlign: TextAlign.start,
+                                      maxLines: 3,
+                                      overflow: TextOverflow.ellipsis,
+                                      color: showCameraFullBleed
+                                          ? Colors.white
+                                          : context.colors.onSurface,
+                                      height: 1.4,
+                                    )
+                                  : _LiveFollowingCaption(
+                                      text: latestTurn.text,
+                                      speaking:
+                                          orbMode == HecwaOrbMode.speaking,
+                                      color: showCameraFullBleed
+                                          ? Colors.white
+                                          : context.colors.onSurface,
+                                      highlightColor: showCameraFullBleed
+                                          ? const Color(0xFF6EE7B7)
+                                          : primary,
+                                    ),
                             ),
                           ),
                         ],
@@ -669,7 +770,46 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
                     ),
                   ),
 
-                // 3. Signature Gemini Live 5-Control Bottom Dock (no text below the center orb)
+                if (_sources.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 640),
+                      child: SizedBox(
+                        height: 42,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: _sources.length,
+                          separatorBuilder: (_, _) => const SizedBox(width: 8),
+                          itemBuilder: (context, index) {
+                            final source = _sources[index];
+                            return ActionChip(
+                              label: Text(
+                                source.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              tooltip: source.url.host,
+                              backgroundColor: showCameraFullBleed
+                                  ? Colors.black.withValues(alpha: 0.66)
+                                  : colors.primarySoftTint,
+                              labelStyle: TextStyle(
+                                color: showCameraFullBleed
+                                    ? Colors.white
+                                    : primary,
+                              ),
+                              onPressed: () => launchUrl(
+                                source.url,
+                                mode: LaunchMode.externalApplication,
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+
+                // Live controls stay separate from the visual speaking orb.
                 Padding(
                   padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
                   child: ConstrainedBox(
@@ -696,34 +836,28 @@ class _LiveTalkScreenState extends ConsumerState<LiveTalkScreen>
                           onTap: canCamera ? _toggleCamera : null,
                         ),
 
-                        // 3. Center Glowing Living Emerald Pill Orb
-                        HecwaLivePillOrb(
-                          active: _active,
-                          connecting: _connecting,
-                          semanticsLabel: primaryActionLabel,
-                          levelListenable: _levels,
-                          readLevel: () => _levels.samples.isEmpty
-                              ? 0.0
-                              : _levels.samples.last,
-                          onTap: (_active || _connecting)
-                              ? () => _stop()
-                              : _start,
-                        ),
-
-                        // 4. Mic Mute / Unmute
+                        // Mic starts a call, then controls mute.
                         _DockCircleButton(
                           icon: _micMuted
                               ? LucideIcons.micOff
                               : LucideIcons.mic,
-                          tooltip: _micMuted
+                          tooltip: _connecting
+                              ? 'Cancel connection'
+                              : !_active
+                              ? 'Start conversation'
+                              : _micMuted
                               ? 'Unmute microphone'
                               : 'Mute microphone',
                           active: _micMuted,
                           darkBackdrop: showCameraFullBleed,
-                          onTap: _active ? _toggleMicMute : _start,
+                          onTap: _connecting
+                              ? () => _stop()
+                              : _active
+                              ? _toggleMicMute
+                              : _start,
                         ),
 
-                        // 5. Close (X)
+                        // Close (X)
                         _DockCircleButton(
                           icon: LucideIcons.x,
                           tooltip: 'Close live voice',
@@ -776,20 +910,26 @@ class _DockCircleButton extends StatelessWidget {
 
     return Tooltip(
       message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(28),
-        child: Container(
-          width: 48,
-          height: 48,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: onTap == null ? bg.withValues(alpha: 0.4) : bg,
-          ),
-          child: Icon(
-            icon,
-            size: 20,
-            color: onTap == null ? fg.withValues(alpha: 0.35) : fg,
+      excludeFromSemantics: true,
+      child: Semantics(
+        button: true,
+        enabled: onTap != null,
+        label: tooltip,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(28),
+          child: Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: onTap == null ? bg.withValues(alpha: 0.4) : bg,
+            ),
+            child: Icon(
+              icon,
+              size: 20,
+              color: onTap == null ? fg.withValues(alpha: 0.35) : fg,
+            ),
           ),
         ),
       ),
@@ -826,6 +966,165 @@ class _TopFloatingCircle extends StatelessWidget {
           child: Icon(icon, size: 20, color: Colors.white),
         ),
       ),
+    );
+  }
+}
+
+class _LiveFollowingCaption extends StatefulWidget {
+  const _LiveFollowingCaption({
+    required this.text,
+    required this.speaking,
+    required this.color,
+    required this.highlightColor,
+  });
+
+  final String text;
+  final bool speaking;
+  final Color color;
+  final Color highlightColor;
+
+  @override
+  State<_LiveFollowingCaption> createState() => _LiveFollowingCaptionState();
+}
+
+class _LiveFollowingCaptionState extends State<_LiveFollowingCaption> {
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _followText();
+  }
+
+  @override
+  void didUpdateWidget(covariant _LiveFollowingCaption oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text) _followText();
+  }
+
+  void _followText() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final target = _scroll.position.maxScrollExtent;
+      if ((target - _scroll.offset).abs() < 1) return;
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _scroll.jumpTo(target);
+      } else {
+        _scroll.animateTo(
+          target,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = widget.text.replaceAll(RegExp(r'\s+'), ' ').trimRight();
+    final lastSpace = text.lastIndexOf(' ');
+    final lead = lastSpace < 0 ? '' : text.substring(0, lastSpace + 1);
+    final word = text.substring(lastSpace + 1);
+    final style = AppText.resolveStyle(
+      context,
+      variant: AppTextVariant.bodyLarge,
+      color: widget.color,
+      height: 1.4,
+    );
+
+    return SingleChildScrollView(
+      key: const Key('live-ai-caption-scroll'),
+      controller: _scroll,
+      scrollDirection: Axis.horizontal,
+      physics: const NeverScrollableScrollPhysics(),
+      child: RichText(
+        key: const Key('live-ai-caption'),
+        maxLines: 1,
+        softWrap: false,
+        text: TextSpan(
+          style: style,
+          children: [
+            TextSpan(text: lead),
+            TextSpan(
+              text: word,
+              style: widget.speaking
+                  ? style.copyWith(
+                      color: widget.highlightColor,
+                      backgroundColor: widget.highlightColor.withValues(
+                        alpha: 0.16,
+                      ),
+                      fontWeight: FontWeight.w700,
+                    )
+                  : null,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LiveActivityLabel extends StatelessWidget {
+  const _LiveActivityLabel({required this.status, required this.color});
+
+  final String status;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final searching = status.toLowerCase().contains('search');
+    final speaking = status.toLowerCase().contains('speak');
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 260),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (child, animation) => FadeTransition(
+            opacity: animation,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 0.18),
+                end: Offset.zero,
+              ).animate(animation),
+              child: child,
+            ),
+          ),
+          child: Row(
+            key: ValueKey(status),
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                searching
+                    ? Icons.travel_explore_rounded
+                    : speaking
+                    ? Icons.graphic_eq_rounded
+                    : Icons.auto_awesome_rounded,
+                size: 17,
+                color: color,
+              ),
+              const SizedBox(width: 7),
+              Flexible(
+                child: Text(
+                  status,
+                  maxLines: 2,
+                  textAlign: TextAlign.center,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(color: color, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

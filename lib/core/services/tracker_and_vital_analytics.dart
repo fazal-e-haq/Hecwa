@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart' show DateUtils;
 import '../models/hecwa_models.dart';
 import 'notification_service.dart';
 
@@ -69,7 +70,16 @@ class TrackerAnalytics {
     required DateTime date,
   }) {
     final logById = {for (final l in logs) l.id: l};
-    final activeMeds = medications.where((m) => m.active).toList();
+    final selectedDay = DateUtils.dateOnly(date);
+    final activeMeds = medications.where((m) {
+      if (!m.active) return false;
+      final starts = DateUtils.dateOnly(DateTime.fromMillisecondsSinceEpoch(m.startDate));
+      final ends = m.endDate == null
+          ? null
+          : DateUtils.dateOnly(DateTime.fromMillisecondsSinceEpoch(m.endDate!));
+      return !selectedDay.isBefore(starts) &&
+          (ends == null || !selectedDay.isAfter(ends));
+    }).toList();
     final slots = <ScheduledDoseSlot>[];
 
     for (final med in activeMeds) {
@@ -102,7 +112,7 @@ class TrackerAnalytics {
     required DateTime referenceDate,
   }) {
     final activeMeds = medications.where((m) => m.active).toList();
-    final lowStock = activeMeds.where((m) => m.stock <= 7).toList();
+    final lowStock = activeMeds.where((m) => m.stock > 0 && m.stock <= 7).toList();
     final todaySlots = buildSlotsForDate(
       medications: activeMeds,
       logs: logs,

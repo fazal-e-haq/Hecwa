@@ -34,12 +34,7 @@ class VoicePlaybackState {
   final String? errorMessage;
 }
 
-/// Multilingual voice playback service powered by a single audio engine (`flutter_soloud`):
-/// 1. Online primary: Firebase Functions v2 Vertex AI Gemini TTS (`ur-PK`, `ps-AF`,
-///    `hi-IN`, `en-IN`) playing universal WAV bytes via `SoLoud` with persistent disk
-///    + memory LRU caching (0 ms repeat playback, zero duplicate `audioplayers` binary).
-/// 2. Seamless offline / failover: On-device [FlutterTts] so elderly users can
-///    ALWAYS listen to health replies & food guides even without internet!
+/// Plays cached speech, cloud speech, or an installed device voice.
 class VoiceServiceNotifier extends Notifier<VoicePlaybackState> {
   static const _maxSpeechChars = 1200;
   static const _maxCachedClips = 16;
@@ -51,20 +46,6 @@ class VoiceServiceNotifier extends Notifier<VoicePlaybackState> {
   final Map<String, Uint8List> _audioCache = {};
   int _generation = 0;
 
-  FlutterTts _ensureLocalTts() {
-    final existing = _localTts;
-    if (existing != null) return existing;
-    final created = FlutterTts();
-    created.setCompletionHandler(() {
-      state = const VoicePlaybackState(status: VoiceStatus.idle);
-    });
-    created.setCancelHandler(() {
-      state = const VoicePlaybackState(status: VoiceStatus.idle);
-    });
-    _localTts = created;
-    return created;
-  }
-
   @override
   VoicePlaybackState build() {
     ref.onDispose(() {
@@ -74,17 +55,21 @@ class VoiceServiceNotifier extends Notifier<VoicePlaybackState> {
     return const VoicePlaybackState();
   }
 
-  /// Trims long responses cleanly to a sentence boundary instead of failing.
-  static String _sanitizeForSpeech(String raw) {
-    final cleaned = raw.replaceAll(RegExp(r'[•*#_`]+'), ' ').trim();
-    if (cleaned.length <= _maxSpeechChars) return cleaned;
-    final slice = cleaned.substring(0, _maxSpeechChars);
-    final lastStop = slice.lastIndexOf(RegExp(r'[.!?۔]'));
-    return lastStop > 200 ? slice.substring(0, lastStop + 1) : slice;
+  /// Keep the end of long answers, which can include important instructions.
+  static Iterable<String> _speechParts(String text) sync* {
+    while (text.length > _maxSpeechChars) {
+      final window = text.substring(0, _maxSpeechChars);
+      var end = window.lastIndexOf(RegExp(r'[.!?۔।]\s'));
+      if (end < 200) end = window.lastIndexOf(RegExp(r'\s'));
+      if (end < 0) end = window.length - 1;
+      yield text.substring(0, end + 1).trim();
+      text = text.substring(end + 1).trimLeft();
+    }
+    if (text.isNotEmpty) yield text;
   }
 
   static String _cacheKey(String languageCode, String safeText) {
-    final digest = sha256.convert(utf8.encode('$languageCode|$safeText'));
+    final digest = sha256.convert(utf8.encode('v2|$languageCode|$safeText'));
     return digest.toString().substring(0, 24);
   }
 
@@ -149,9 +134,9 @@ class VoiceServiceNotifier extends Notifier<VoicePlaybackState> {
       return;
     }
 
-    final safeText = _sanitizeForSpeech(text);
+    final safeText = text.replaceAll(RegExp(r'[•*#_`]+'), ' ').trim();
     if (safeText.isEmpty) {
-      state = const VoicePlaybackState(status: VoiceStatus.idle);
+      await stop();
       return;
     }
 
@@ -160,8 +145,8 @@ class VoiceServiceNotifier extends Notifier<VoicePlaybackState> {
     if (generation != _generation) return;
     state = VoicePlaybackState(status: VoiceStatus.loading, activeId: id);
 
-    // 1. Try Cloud Vertex AI Gemini Neural TTS when online (with memory + disk cache)
-    if (!preferOffline) {
+    // Previously generated audio is also available without a connection.
+    if (safeText.length <= _maxSpeechChars) {
       try {
         final key = _cacheKey(languageCode, safeText);
         Uint8List? wavBytes = _audioCache[key];
@@ -171,7 +156,8 @@ class VoiceServiceNotifier extends Notifier<VoicePlaybackState> {
             _putMemoryCache(key, wavBytes);
           }
         }
-        if (wavBytes == null) {
+        if (generation != _generation) return;
+        if (wavBytes == null && !preferOffline) {
           final functions = FirebaseFunctions.instanceFor(
             region: 'us-central1',
           );
@@ -184,6 +170,7 @@ class VoiceServiceNotifier extends Notifier<VoicePlaybackState> {
             'language': languageCode,
             'voiceName': 'Aoede',
           });
+          if (generation != _generation) return;
           final base64Audio = (res.data['audioBase64'] ?? '').toString();
           if (base64Audio.isEmpty) {
             throw Exception('Empty audio returned by Vertex AI Gemini TTS.');
@@ -193,41 +180,49 @@ class VoiceServiceNotifier extends Notifier<VoicePlaybackState> {
           unawaited(VoiceDiskCache.write(key, wavBytes));
         }
 
-        if (generation != _generation) return;
-        await _playWavViaSoLoud(key, wavBytes, generation);
-        if (generation != _generation) return;
-        state = VoicePlaybackState(status: VoiceStatus.playing, activeId: id);
-        return;
+        if (wavBytes != null) {
+          await _playWavViaSoLoud(key, wavBytes, generation);
+          if (generation == _generation && _activeSource != null) {
+            state = VoicePlaybackState(
+              status: VoiceStatus.playing,
+              activeId: id,
+            );
+          }
+          return;
+        }
       } catch (_) {
         // Fall through cleanly to on-device FlutterTts below.
       }
     }
 
-    // 2. Seamless On-Device TTS Fallback (works 100% offline on Android/Web/Desktop)
+    // Tie completion to the request instead of a global TTS callback. An old
+    // cancellation must not change the status of a newer clip.
     try {
       if (generation != _generation) return;
-      final tts = _ensureLocalTts();
-      final locale = speechLocale(languageCode);
-      try {
-        await tts.setLanguage(locale);
-      } catch (_) {
-        if (!kIsWeb) {
-          await tts.setLanguage('en-US');
-        }
+      final tts = _localTts ??= FlutterTts();
+      await tts.awaitSpeakCompletion(true);
+      if (generation != _generation) return;
+      final languageSet = await tts.setLanguage(speechLocale(languageCode));
+      if (generation != _generation) return;
+      if (languageSet == 0 && !kIsWeb) {
+        state = VoicePlaybackState(
+          status: VoiceStatus.error,
+          activeId: id,
+          errorMessage:
+              'Install a device voice for this language or try online.',
+        );
+        return;
       }
       await tts.setSpeechRate(0.46);
       await tts.setPitch(1.0);
       if (generation != _generation) return;
       state = VoicePlaybackState(status: VoiceStatus.playing, activeId: id);
-      final spoken = await tts.speak(safeText);
-      if (spoken != 1 && generation == _generation) {
-        state = VoicePlaybackState(
-          status: VoiceStatus.error,
-          activeId: id,
-          errorMessage:
-              'Voice playback is unavailable on this device right now.',
-        );
+      for (final part in _speechParts(safeText)) {
+        final spoken = await tts.speak(part);
+        if (generation != _generation) return;
+        if (spoken == 0) throw StateError('Speech playback failed');
       }
+      state = const VoicePlaybackState();
     } catch (_) {
       if (generation != _generation) return;
       state = VoicePlaybackState(
@@ -258,9 +253,9 @@ class VoiceServiceNotifier extends Notifier<VoicePlaybackState> {
   }
 
   Future<void> stop() async {
-    _generation++;
+    final generation = ++_generation;
     await _stopEngines();
-    state = const VoicePlaybackState(status: VoiceStatus.idle);
+    if (generation == _generation) state = const VoicePlaybackState();
   }
 }
 

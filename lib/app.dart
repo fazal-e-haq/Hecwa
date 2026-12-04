@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +7,7 @@ import 'core/router/app_router.dart';
 import 'core/services/voice_launcher_service.dart';
 import 'core/state/app_providers.dart';
 import 'core/theme/app_theme.dart';
+import 'core/widgets/web_preview_shell.dart';
 
 /// Root Hecwa application widget.
 /// Supports Light & Dark clinical emerald themes (IBM Plex Sans),
@@ -47,7 +49,9 @@ class HecwaApp extends ConsumerWidget {
             data: mediaQuery.copyWith(
               textScaler: TextScaler.linear(settings.textScaleFactor),
             ),
-            child: child ?? const SizedBox.shrink(),
+            child: kIsWeb
+                ? WebPreviewShell(child: child ?? const SizedBox.shrink())
+                : child ?? const SizedBox.shrink(),
           ),
         );
       },

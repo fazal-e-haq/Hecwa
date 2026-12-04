@@ -43,8 +43,7 @@ String foodCategoryLabel(FoodCategory category, HecwaL10n l10n) =>
   };
 }
 
-/// Resolves an instant, recognizable food visual glyph tailored to Pakistani foods.
-/// Used as an offline/loading fallback watermark when a network photo is unavailable.
+/// Resolves a recognizable food glyph for text-only contexts.
 String foodVisualGlyph(FoodRecommendationItem item) {
   final n = item.name.toLowerCase();
   if (n.contains('guava') || n.contains('amrood')) return '🍐';
@@ -52,7 +51,9 @@ String foodVisualGlyph(FoodRecommendationItem item) {
   if (n.contains('pomegranate') || n.contains('anaar') || n.contains('berr')) {
     return '🫐';
   }
-  if (n.contains('grapefruit') || n.contains('chakotra') || n.contains('citrus')) {
+  if (n.contains('grapefruit') ||
+      n.contains('chakotra') ||
+      n.contains('citrus')) {
     return '🍊';
   }
   if (n.contains('banana') || n.contains('kela')) return '🍌';
@@ -68,7 +69,9 @@ String foodVisualGlyph(FoodRecommendationItem item) {
   if (n.contains('palak') || n.contains('spinach') || n.contains('saag')) {
     return '🥬';
   }
-  if (n.contains('salad') || n.contains('kachumber') || n.contains('cucumber')) {
+  if (n.contains('salad') ||
+      n.contains('kachumber') ||
+      n.contains('cucumber')) {
     return '🥗';
   }
   if (n.contains('karela') || n.contains('bhindi') || n.contains('lauki')) {
@@ -91,9 +94,8 @@ String foodVisualGlyph(FoodRecommendationItem item) {
   };
 }
 
-/// Full-bleed food photo widget backed by Option B (Cloud photo resolver +
-/// curated Wikimedia Commons index + local caching) with a graceful styled
-/// fallback when offline or unavailable.
+/// Full-bleed food photo from the cloud resolver, with a plain color placeholder
+/// while the image loads or the device is offline.
 class _FoodPhotoBackdrop extends StatefulWidget {
   const _FoodPhotoBackdrop({
     required this.item,
@@ -113,6 +115,7 @@ class _FoodPhotoBackdrop extends StatefulWidget {
 
 class _FoodPhotoBackdropState extends State<_FoodPhotoBackdrop> {
   String? _resolvedUrl;
+  bool _retriedPhoto = false;
 
   @override
   void initState() {
@@ -131,24 +134,35 @@ class _FoodPhotoBackdropState extends State<_FoodPhotoBackdrop> {
   }
 
   void _initPhoto() {
+    _retriedPhoto = false;
     _resolvedUrl = FoodPhotoCatalog.instantUrlFor(widget.item);
     if (_resolvedUrl == null) {
       FoodPhotoCatalog.resolvePhotoUrl(widget.item).then((url) {
-        if (mounted && url != null && url != _resolvedUrl) {
+        if (mounted && url != _resolvedUrl) {
           setState(() => _resolvedUrl = url);
         }
       });
     }
   }
 
+  void _retryBrokenPhoto() {
+    if (_retriedPhoto) return;
+    _retriedPhoto = true;
+    FoodPhotoCatalog.resolvePhotoUrl(widget.item, forceLookup: true).then((
+      url,
+    ) {
+      if (mounted && url != _resolvedUrl) setState(() => _resolvedUrl = url);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final url = _resolvedUrl;
-    final fallback = _StylizedFoodFallback(
-      item: widget.item,
-      visual: widget.visual,
-      centered: widget.centeredFallback,
-      glyphSize: widget.centeredFallback ? 104 : 88,
+    final fallback = DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: widget.visual.gradient,
+        shape: widget.centeredFallback ? BoxShape.circle : BoxShape.rectangle,
+      ),
     );
 
     if (url == null || url.isEmpty) return fallback;
@@ -174,83 +188,44 @@ class _FoodPhotoBackdropState extends State<_FoodPhotoBackdrop> {
           ],
         );
       },
-      errorBuilder: (_, _, _) => fallback,
+      errorBuilder: (_, _, _) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _retryBrokenPhoto(),
+        );
+        return fallback;
+      },
     );
 
     // Subtle tonal cue for Limit / Avoid foods so caution reads immediately.
     if (widget.item.isLimitAvoid) {
       img = ColorFiltered(
         colorFilter: const ColorFilter.matrix([
-          0.68, 0.25, 0.07, 0, 0,
-          0.18, 0.56, 0.26, 0, 0,
-          0.18, 0.28, 0.54, 0, 0,
-          0, 0, 0, 1, 0,
+          0.68,
+          0.25,
+          0.07,
+          0,
+          0,
+          0.18,
+          0.56,
+          0.26,
+          0,
+          0,
+          0.18,
+          0.28,
+          0.54,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
         ]),
         child: img,
       );
     }
 
     return img;
-  }
-}
-
-class _StylizedFoodFallback extends StatelessWidget {
-  const _StylizedFoodFallback({
-    required this.item,
-    required this.visual,
-    this.glyphSize = 86,
-    this.centered = false,
-  });
-
-  final FoodRecommendationItem item;
-  final FoodCardVisualTheme visual;
-  final double glyphSize;
-  final bool centered;
-
-  @override
-  Widget build(BuildContext context) {
-    if (centered) {
-      return DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: visual.gradient,
-          shape: BoxShape.circle,
-        ),
-        child: Center(
-          child: AppText(
-            foodVisualGlyph(item),
-            fontSize: glyphSize,
-            height: 1.0,
-          ),
-        ),
-      );
-    }
-
-    return DecoratedBox(
-      decoration: BoxDecoration(gradient: visual.gradient),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          PositionedDirectional(
-            end: -20,
-            top: -12,
-            child: Container(
-              width: 196,
-              height: 196,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: Colors.white.withValues(alpha: 0.14),
-              ),
-              alignment: Alignment.center,
-              child: AppText(
-                foodVisualGlyph(item),
-                fontSize: glyphSize,
-                height: 1.0,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
   }
 }
 
@@ -392,11 +367,7 @@ class _FoodRecommendationCardState extends State<FoodRecommendationCard> {
             fit: StackFit.expand,
             children: [
               // 1. Full-card edge-to-edge BIG food photograph
-              _FoodPhotoBackdrop(
-                item: item,
-                visual: visual,
-                cacheWidth: 720,
-              ),
+              _FoodPhotoBackdrop(item: item, visual: visual, cacheWidth: 720),
 
               // 2. Light bottom-only scrim so the big food photo stays vivid & unobstructed
               //    across the upper 65%+ of the card while bottom text stays sharp.
@@ -610,7 +581,8 @@ class _ExpandingFoodCardRoute extends PageRoute<void> {
 
     final screenSize = MediaQuery.sizeOf(context);
     final fullRect = Offset.zero & screenSize;
-    final originRect = sourceRect ??
+    final originRect =
+        sourceRect ??
         Rect.fromCenter(
           center: fullRect.center,
           width: (screenSize.width * 0.82).clamp(240.0, 396.0),
@@ -701,7 +673,9 @@ class FoodGuideDetailScreen extends ConsumerWidget {
     // Prefer the first crisp sentence if it already communicates the key action.
     final sentenceEnd = RegExp(r'[.!?؟।]\s+').firstMatch(cleaned);
     final candidate =
-        (sentenceEnd != null && sentenceEnd.start >= 22 && sentenceEnd.start <= maxChars)
+        (sentenceEnd != null &&
+            sentenceEnd.start >= 22 &&
+            sentenceEnd.start <= maxChars)
         ? cleaned.substring(0, sentenceEnd.start + 1).trim()
         : cleaned;
     if (candidate.length <= maxChars) return candidate;
@@ -817,7 +791,8 @@ class FoodGuideDetailScreen extends ConsumerWidget {
                                       message: 'Back',
                                       child: BouncyTap(
                                         scale: 0.92,
-                                        onTap: () => Navigator.of(context).pop(),
+                                        onTap: () =>
+                                            Navigator.of(context).pop(),
                                         child: Container(
                                           width: 42,
                                           height: 42,

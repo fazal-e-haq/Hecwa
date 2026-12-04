@@ -18,12 +18,7 @@ enum HecwaArtwork {
     LucideIcons.shieldAlert,
     sceneFileName: 'scene_safety.webp',
   ),
-  offline(
-    'onboarding_offline.webp',
-    'art_offline',
-    LucideIcons.cpu,
-    sceneFileName: 'scene_offline.webp',
-  ),
+  live('onboarding_live.webp', 'art_live', LucideIcons.audioLines),
   welcome('auth_welcome.webp', 'auth_welcome_art', LucideIcons.users),
   family('auth_family.webp', 'art_family', LucideIcons.users);
 

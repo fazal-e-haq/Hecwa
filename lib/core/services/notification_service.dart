@@ -89,6 +89,8 @@ class DoseNotificationEvent {
     this.withFood = '',
     this.snoozedUntil,
     this.isPreview = false,
+    this.repeatsDaily = true,
+    this.scheduledFor,
   });
 
   final String profileId;
@@ -102,6 +104,8 @@ class DoseNotificationEvent {
   final String withFood;
   final DateTime? snoozedUntil;
   final bool isPreview;
+  final bool repeatsDaily;
+  final DateTime? scheduledFor;
 
   String get title {
     final medicine = [brand.trim(), strength.trim()].where((s) => s.isNotEmpty).join(' ');
@@ -134,6 +138,7 @@ class DoseNotificationEvent {
     profileId: profileId, medId: medId, profileName: profileName, brand: brand,
     strength: strength, slotTime: slotTime, slotIndex: slotIndex, actionId: 'open',
     withFood: withFood, isPreview: isPreview, snoozedUntil: time,
+    repeatsDaily: false, scheduledFor: time,
   );
 
   Map<String, dynamic> toPayloadMap() => {
@@ -146,6 +151,8 @@ class DoseNotificationEvent {
     'profileName': profileName,
     'withFood': withFood,
     if (isPreview) 'preview': true,
+    'repeatsDaily': repeatsDaily,
+    if (scheduledFor != null) 'scheduledFor': scheduledFor!.millisecondsSinceEpoch,
     if (snoozedUntil != null) 'snoozedUntil': snoozedUntil!.millisecondsSinceEpoch,
   };
 
@@ -172,6 +179,10 @@ class DoseNotificationEvent {
         profileName: map['profileName'] as String? ?? '',
         withFood: map['withFood'] as String? ?? legacyFood?.replaceAll(' ', '_') ?? '',
         isPreview: map['preview'] == true,
+        repeatsDaily: map['repeatsDaily'] != false,
+        scheduledFor: map['scheduledFor'] is int
+            ? DateTime.fromMillisecondsSinceEpoch(map['scheduledFor'] as int)
+            : null,
         snoozedUntil: map['snoozedUntil'] is int ? DateTime.fromMillisecondsSinceEpoch(map['snoozedUntil'] as int) : null,
         actionId: actionId.isEmpty ? 'open' : actionId,
       );
@@ -329,9 +340,12 @@ class HecwaNotificationService {
       final now = DateTime.now();
       for (final request in await _plugin.pendingNotificationRequests()) {
         final event = DoseNotificationEvent.fromPayload(request.payload, legacyBody: request.body ?? '');
-        if (event == null || request.id != NotificationScheduleCalculator.notificationIdFor(event.medId, event.slotIndex)) continue;
+        if (event == null || !event.repeatsDaily || request.id != NotificationScheduleCalculator.notificationIdFor(event.medId, event.slotIndex)) continue;
         if (request.title == event.title && request.body == event.message()) continue;
-        final next = NotificationScheduleCalculator.nextOccurrenceForTime(event.slotTime, now);
+        var next = NotificationScheduleCalculator.nextOccurrenceForTime(event.slotTime, now);
+        if (event.scheduledFor != null && event.scheduledFor!.isAfter(next)) {
+          next = event.scheduledFor!;
+        }
         await _zonedScheduleWithFallback(id: request.id, title: event.title, body: event.message(),
           scheduledDate: tz.TZDateTime.from(next, tz.local), payload: jsonEncode(event.toPayloadMap()), repeatDaily: true);
       }
@@ -366,7 +380,11 @@ class HecwaNotificationService {
       final event = DoseNotificationEvent.fromPayload(request.payload, legacyBody: request.body ?? '');
       if (event == null || event.profileId != profileId || event.isPreview) continue;
       final isSnooze = request.id == NotificationScheduleCalculator.snoozeIdFor(event.medId, event.slotIndex);
-      final due = event.snoozedUntil ?? (isSnooze ? now : NotificationScheduleCalculator.nextOccurrenceForTime(event.slotTime, now));
+      var due = event.snoozedUntil ?? (isSnooze ? now : NotificationScheduleCalculator.nextOccurrenceForTime(event.slotTime, now));
+      if (event.scheduledFor != null &&
+          (!event.repeatsDaily || event.scheduledFor!.isAfter(due))) {
+        due = event.scheduledFor!;
+      }
       reminders.add((due: due, title: event.title, body: event.message(legacySnooze: isSnooze)));
     }
     reminders.sort((a, b) {
@@ -440,8 +458,8 @@ class HecwaNotificationService {
     );
   }
 
-  /// Schedules (or cancels if inactive) daily recurring reminders for all time slots
-  /// on a confirmed [MedicationRecord].
+  /// Schedules indefinite daily reminders or dated one-shot reminders for a
+  /// bounded course. Bounded entries are limited to 30 days per sync.
   Future<void> scheduleMedicationReminders(
     MedicationRecord med, {
     String? profileName,
@@ -452,33 +470,61 @@ class HecwaNotificationService {
     if (!med.active || med.times.isEmpty) return;
 
     final now = DateTime.now();
+    final start = DateTime.fromMillisecondsSinceEpoch(med.startDate);
+    final startDay = DateTime(start.year, start.month, start.day);
+    final end = med.endDate == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(med.endDate!);
+    final endDay = end == null ? null : DateTime(end.year, end.month, end.day);
     for (var i = 0; i < med.times.length && i < 6; i++) {
       final hhmm = med.times[i];
-      if (parseDoseTime(hhmm) == null) continue;
-      final nextDate = NotificationScheduleCalculator.nextOccurrenceForTime(
-        hhmm,
-        now,
-      );
-      final tzDate = tz.TZDateTime.from(nextDate, tz.local);
-      final id = NotificationScheduleCalculator.notificationIdFor(med.id, i);
-      final event = _doseEvent(med, profileName, i);
-      await _zonedScheduleWithFallback(
-        id: id,
-        title: event.title,
-        body: event.message(),
-        scheduledDate: tzDate,
-        payload: jsonEncode(event.toPayloadMap()),
-        repeatDaily: true,
-      );
+      final time = parseDoseTime(hhmm);
+      if (time == null) continue;
+      if (endDay == null) {
+        var next = NotificationScheduleCalculator.nextOccurrenceForTime(hhmm, now);
+        final first = DateTime(startDay.year, startDay.month, startDay.day, time.hour, time.minute);
+        if (first.isAfter(next)) next = first;
+        final event = _doseEvent(med, profileName, i, scheduledFor: first);
+        await _zonedScheduleWithFallback(
+          id: NotificationScheduleCalculator.notificationIdFor(med.id, i),
+          title: event.title,
+          body: event.message(),
+          scheduledDate: tz.TZDateTime.from(next, tz.local),
+          payload: jsonEncode(event.toPayloadMap()),
+          repeatDaily: true,
+        );
+      } else {
+        var day = startDay;
+        final today = DateTime(now.year, now.month, now.day);
+        if (day.isBefore(today)) day = today;
+        for (var count = 0; count < 30 && !day.isAfter(endDay); count++) {
+          final occurrence = DateTime(day.year, day.month, day.day, time.hour, time.minute);
+          if (occurrence.isAfter(now)) {
+            final event = _doseEvent(med, profileName, i,
+                repeatsDaily: false, scheduledFor: occurrence);
+            await _zonedScheduleWithFallback(
+              id: NotificationScheduleCalculator.notificationIdFor(
+                  '${med.id}_${day.year}${day.month}${day.day}', i),
+              title: event.title,
+              body: event.message(),
+              scheduledDate: tz.TZDateTime.from(occurrence, tz.local),
+              payload: jsonEncode(event.toPayloadMap()),
+              repeatDaily: false,
+            );
+          }
+          day = DateTime(day.year, day.month, day.day + 1);
+        }
+      }
     }
   }
 
-  DoseNotificationEvent _doseEvent(MedicationRecord med, String? profileName, int slot, {bool preview = false}) =>
+  DoseNotificationEvent _doseEvent(MedicationRecord med, String? profileName, int slot,
+      {bool preview = false, bool repeatsDaily = true, DateTime? scheduledFor}) =>
       DoseNotificationEvent(
         profileId: med.profileId, medId: med.id, profileName: profileName ?? '',
         brand: med.brand.trim().isEmpty ? med.salt : med.brand, strength: med.strength,
         slotTime: med.times[slot], slotIndex: slot, actionId: 'open', withFood: med.withFood,
-        isPreview: preview,
+        isPreview: preview, repeatsDaily: repeatsDaily, scheduledFor: scheduledFor,
       );
 
   Future<void> _zonedScheduleWithFallback({
@@ -569,6 +615,11 @@ class HecwaNotificationService {
       medId,
     )) {
       await _plugin.cancel(id: id);
+    }
+    // Bounded courses use a separate ID per calendar day.
+    for (final request in await _plugin.pendingNotificationRequests()) {
+      final event = DoseNotificationEvent.fromPayload(request.payload);
+      if (event?.medId == medId) await _plugin.cancel(id: request.id);
     }
   }
 

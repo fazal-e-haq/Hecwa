@@ -15,8 +15,63 @@ import 'health_memory_engine.dart';
 import 'hecwa_agent_toolkit.dart';
 import 'scan_analysis_models.dart';
 
-/// Result returned when Tier 1 (On-Device Local Intent & Vault Router) handles
-/// a user prompt locally in <15ms without touching Online Cloud APIs.
+// A statement still needs to match a specific command before changing data.
+// Keep questions usable for record lookups and ordinary health guidance.
+final _nonAction = RegExp(
+  r"[?؟？]|\b(?:no|not|never|none|without|avoid|cancel|stop|cannot|\w+n['’]t|dont|cant|wont|didnt|havent|"
+  r"if|unless|example|sample|demo|imagine|pretend|suppose|hypothetic\w*|"
+  r"maybe|perhaps|possibly|probably|unsure|uncertain|guess|think|wonder|"
+  r"might|may|would|should|could|why|how|what|when|where|whether|is this|is that|is it|can i|"
+  r"kya|kia|kaise|nahi[n]?|nhi|na karo|mat|agar|shayad)\b|"
+  r"^(?:(?:hey|hi|please|hecwa)[ ,]+)*(?:is|are|am|was|were|can|will|do|does|did|have|has|who|which|explain|tell me)\b|"
+  r"نہیں|نہ |مت |کیا|کیسے|شاید|اگر|नहीं|मत |क्या|शायद|अगर|نه |نشي|آیا|شايد",
+  caseSensitive: false,
+  unicode: true,
+);
+
+bool allowsAssistantAction(String text) =>
+    text.trim().isNotEmpty &&
+    !EmergencyRedFlagGate.isEmergency(text) &&
+    !isExplicitAssistantLookup(text) &&
+    !_nonAction.hasMatch(text.trim());
+
+final _firstPerson = RegExp(
+  r'\b(i|my|me|myself|mine|mera|meri|mere|mujhe|maine)\b|میرا|میری|مجھے|زما|मेरा|मेरी|मुझे',
+  caseSensitive: false,
+  unicode: true,
+);
+
+bool needsSelfProfile(String text, FamilyProfile profile) =>
+    profile.relation.trim().toLowerCase() != 'self' &&
+    _firstPerson.hasMatch(text);
+
+typedef _CommandScope = ({FamilyProfile profile, String words, bool named});
+
+List<MedicationRecord> _scheduledOn(
+  List<MedicationRecord> meds,
+  DateTime date,
+) {
+  final start = DateTime(
+    date.year,
+    date.month,
+    date.day,
+  ).millisecondsSinceEpoch;
+  final end = DateTime(
+    date.year,
+    date.month,
+    date.day + 1,
+  ).millisecondsSinceEpoch;
+  return meds
+      .where(
+        (m) =>
+            m.active &&
+            m.startDate < end &&
+            (m.endDate == null || m.endDate! >= start),
+      )
+      .toList();
+}
+
+/// The result of a supported app command or local record lookup.
 class LocalIntentOutcome {
   const LocalIntentOutcome({
     required this.title,
@@ -65,15 +120,7 @@ class LocalIntentOutcome {
   }
 }
 
-/// Tier 1 On-Device Intent & Health-Vault Router.
-///
-/// Runs BEFORE Online Gemini and Offline Gemma so small app controls and exact
-/// SQLite family lookups (theme, schedules, family counts, Ammi's food updates,
-/// dose logging, vital logging, profile switching) execute in <15ms, 100%
-/// offline, with zero hallucinations and zero cloud quota usage.
-///
-/// Returns `null` for open-ended medical reasoning so Tier 3 (Online Gemini) or
-/// Tier 2 (Offline Gemma 3) handles deeper clinical conversations.
+/// Handles explicit app commands and record lookups before online chat.
 class LocalIntentRouter {
   LocalIntentRouter({
     required this.localDb,
@@ -105,20 +152,36 @@ class LocalIntentRouter {
     void Function(String profileId)? onSelectProfile,
     bool allowNavigation = true,
   }) async {
-    final text = rawMessage.trim();
+    final text = rawMessage
+        .trim()
+        .replaceFirst(RegExp(r'^please\s+', caseSensitive: false), '')
+        .replaceFirst(RegExp(r'[.!۔]+$'), '')
+        .trim();
     if (text.isEmpty) return null;
 
     // Never intercept life-threatening emergency phrases — Layer 0 Red-Flag Gate owns them.
-    if (EmergencyRedFlagGate.isEmergency(text)) return null;
+    if (EmergencyRedFlagGate.isEmergency(text) ||
+        isExplicitAssistantLookup(text)) {
+      return null;
+    }
+
+    final canAct = allowsAssistantAction(rawMessage);
+    // Questions about treatment need guidance, not an unrelated slot list.
+    if (RegExp(
+      r'\b(?:should|safe to|side effects?|what if|what happens|can i|could i|why|possible interaction)\b',
+      caseSensitive: false,
+    ).hasMatch(text)) {
+      return null;
+    }
 
     final sw = Stopwatch()..start();
     final lower = text.toLowerCase();
     final lang = _resolveEffectiveLang(text, languageCode);
 
     // 1. Theme Controls (Dark / Light / Toggle)
-    if (onSetTheme != null || onToggleTheme != null) {
+    if (canAct && (onSetTheme != null || onToggleTheme != null)) {
       if (RegExp(
-        r'\b(dark\s*mode|night\s*mode|dark\s*theme|switch\s+to\s+dark|enable\s+dark|turn\s+on\s+dark|(?:change|set|switch|make)\s+(?:my\s+|the\s+)?(?:app\s+)?theme\s+to\s+dark|theme\s+to\s+dark)\b|ڈارک\s*موڈ|تاریک\s*تھیم',
+        r'^(?:(?:(?:enable|turn on|switch to|toggle|use|set|change to)\s+)?(?:dark|night)\s+(?:theme|mode)|(?:switch to|enable|turn on|(?:(?:change|set|switch|make) (?:my |the )?(?:app )?)?theme to) dark|ڈارک\s*موڈ|تاریک\s*تھیم)$',
         unicode: true,
       ).hasMatch(lower)) {
         await onSetTheme?.call(ThemeMode.dark);
@@ -138,7 +201,7 @@ class LocalIntentRouter {
         );
       }
       if (RegExp(
-        r'\b(light\s*mode|day\s*mode|light\s*theme|switch\s+to\s+light|enable\s+light|turn\s+on\s+light|(?:change|set|switch|make)\s+(?:my\s+|the\s+)?(?:app\s+)?theme\s+to\s+light|theme\s+to\s+light)\b|لائٹ\s*موڈ|روشن\s*تھیم',
+        r'^(?:(?:(?:enable|turn on|switch to|toggle|use|set|change to)\s+)?(?:light|day)\s+(?:theme|mode)|(?:switch to|enable|turn on|(?:(?:change|set|switch|make) (?:my |the )?(?:app )?)?theme to) light|لائٹ\s*موڈ|روشن\s*تھیم)$',
         unicode: true,
       ).hasMatch(lower)) {
         await onSetTheme?.call(ThemeMode.light);
@@ -158,7 +221,7 @@ class LocalIntentRouter {
         );
       }
       if (RegExp(
-        r'\b(change\s*(?:the\s*)?theme|switch\s*(?:the\s*)?theme|toggle\s*(?:the\s*)?theme|flip\s*theme)\b|تھیم\s*بدل',
+        r'^(?:(?:change|switch|toggle|flip) (?:the |my )?(?:app )?theme|تھیم بدل)$',
         unicode: true,
       ).hasMatch(lower)) {
         if (onToggleTheme != null) {
@@ -198,21 +261,26 @@ class LocalIntentRouter {
     }
 
     // 2. AI Assistant Language Switch (strictly AI replies/voice; app chrome stays English)
-    if (onSetAssistantLanguage != null &&
+    if (canAct &&
+        onSetAssistantLanguage != null &&
         text.split(RegExp(r'\s+')).length <= 7) {
       final targetLang = _matchAssistantLanguageCommand(lower);
       if (targetLang != null) {
         onSetAssistantLanguage(targetLang);
         return LocalIntentOutcome(
           title: 'AI Language: ${targetLang.englishName}',
-          reply: _tr(
-            targetLang.code,
-            en: 'Switched Hecwa AI replies and voice to English. App menus stay in English.',
-            ur: 'ہیکوا AI کے جوابات اور آواز اب اردو میں سیٹ کر دی گئی ہے۔ ایپ کا مینو انگلش میں رہے گا۔',
-            urLatn: 'Hecwa AI ke jawab aur awaaz ab Roman Urdu mein set ho gayi hai. App menus English mein rahenge.',
-            ps: 'د هیکوا AI ځوابونه او غږ اوس پښتو ته بدل شول. د اپلیکیشن مینو به په انګلیسي وي.',
-            hi: 'हेक्वा AI के जवाब और आवाज़ अब हिन्दी में सेट कर दिए गए हैं। ऐप मेन्यू इंग्लिश में रहेंगे।',
-          ),
+          reply: switch (targetLang) {
+            HecwaLanguage.punjabi => 'ہیکوا ہُن پنجابی وچ جواب دے گا۔',
+            HecwaLanguage.sindhi => 'هيڪوا هاڻي سنڌي ۾ جواب ڏيندو.',
+            _ => _tr(
+              targetLang.code,
+              en: 'Switched Hecwa AI replies and voice to English. App menus stay in English.',
+              ur: 'ہیکوا AI کے جوابات اور آواز اب اردو میں سیٹ کر دی گئی ہے۔ ایپ کا مینو انگلش میں رہے گا۔',
+              urLatn: 'Hecwa AI ke jawab aur awaaz ab Roman Urdu mein set ho gayi hai. App menus English mein rahenge.',
+              ps: 'د هیکوا AI ځوابونه او غږ اوس پښتو ته بدل شول. د اپلیکیشن مینو به په انګلیسي وي.',
+              hi: 'हेक्वा AI के जवाब और आवाज़ अब हिन्दी में सेट कर दिए गए हैं। ऐप मेन्यू इंग्लिश में रहेंगे।',
+            ),
+          },
           toolName: 'local_language_control',
           traceSummary: 'AI language → ${targetLang.code}',
           durationMs: sw.elapsedMilliseconds,
@@ -267,9 +335,14 @@ class LocalIntentRouter {
     if (activeProfile != null && _isSelfIdentityQuery(lower)) {
       final hasAge = activeProfile.age > 0;
       final asksAgeOnly =
-          RegExp(r'\b(age|old|umar)\b|عمر|उम्र', unicode: true).hasMatch(lower) &&
-          !RegExp(r'\b(name|who\s+am\s+i|naam)\b|نام|نوم|नाम', unicode: true)
-              .hasMatch(lower);
+          RegExp(
+            r'\b(age|old|umar)\b|عمر|उम्र',
+            unicode: true,
+          ).hasMatch(lower) &&
+          !RegExp(
+            r'\b(name|who\s+am\s+i|naam)\b|نام|نوم|नाम',
+            unicode: true,
+          ).hasMatch(lower);
       final name = activeProfile.name.trim();
       final rel = activeProfile.relation.trim();
       final detailsEn = hasAge
@@ -288,7 +361,8 @@ class LocalIntentRouter {
               lang,
               en: 'Your active profile is $detailsEn. How can I help with your medicines, reports, or health today?',
               ur: 'آپ کی فعال پروفائل $name ہے${hasAge ? ' (عمر ${activeProfile.age} سال)' : ''}۔ آج دوائیوں، رپورٹ یا صحت کے بارے میں کیسے مدد کروں؟',
-              urLatn: 'Aapki active profile $name hai${hasAge ? ' (Umar ${activeProfile.age} saal)' : ''}. Aaj dawaiyon, report ya sehat ke baare mein kaise madad karoon?',
+              urLatn:
+                  'Aapki active profile $name hai${hasAge ? ' (Umar ${activeProfile.age} saal)' : ''}. Aaj dawaiyon, report ya sehat ke baare mein kaise madad karoon?',
               ps: 'ستاسو فعال پروفایل $name دی${hasAge ? ' (${activeProfile.age} کلن)' : ''}. نن د درملو، راپور یا روغتیا په اړه څنګه مرسته کولی شم؟',
               hi: 'आपकी सक्रिय प्रोफ़ाइल $name है${hasAge ? ' (उम्र ${activeProfile.age} वर्ष)' : ''}। आज दवाइयों, रिपोर्ट या सेहत में कैसे मदद करूँ?',
             );
@@ -296,18 +370,21 @@ class LocalIntentRouter {
         title: 'Active Profile: $name',
         reply: reply,
         toolName: 'local_profile_identity',
-        traceSummary: 'Active profile ${activeProfile.id} read from local vault',
+        traceSummary:
+            'Active profile ${activeProfile.id} read from local vault',
         durationMs: sw.elapsedMilliseconds,
       );
     }
 
     // 4. Switch Active Family Profile by Name/Relation
-    if (onSelectProfile != null &&
-        RegExp(
-          r'\b(switch\s+(?:profile\s+)?to|select\s+(?:profile\s+)?|change\s+profile\s+to|open\s+profile)\b',
-        ).hasMatch(lower)) {
+    final switchTo = RegExp(
+      r'^(?:switch (?:profile )?to|select(?: profile)?|change profile to|open profile) (.+)$',
+    ).firstMatch(lower);
+    if (canAct && onSelectProfile != null && switchTo != null) {
       final profiles = await _loadAllProfiles(activeProfile);
-      final matched = _findMentionedProfile(lower, profiles);
+      final matched = profiles
+          .where((p) => _profileNames(p).contains(switchTo.group(1)))
+          .singleOrNull;
       if (matched != null) {
         onSelectProfile(matched.id);
         return LocalIntentOutcome(
@@ -316,7 +393,8 @@ class LocalIntentRouter {
             lang,
             en: 'Active profile is now ${matched.name} (${matched.relation}, ${matched.age}y).',
             ur: 'اب فعال پروفائل ${matched.name} (${matched.relation}، ${matched.age} سال) ہے۔',
-            urLatn: 'Ab active profile ${matched.name} (${matched.relation}, ${matched.age}y) hai.',
+            urLatn:
+                'Ab active profile ${matched.name} (${matched.relation}, ${matched.age}y) hai.',
             ps: 'اوس فعال پروفایل ${matched.name} (${matched.relation}، ${matched.age} کلن) دی.',
             hi: 'अब सक्रिय प्रोफ़ाइल ${matched.name} (${matched.relation}, ${matched.age} वर्ष) है।',
           ),
@@ -328,12 +406,25 @@ class LocalIntentRouter {
       }
     }
 
-    // 4b. Validated Profile Age Update (e.g. "My age was 55, but now I am 56.")
-    if (activeProfile != null) {
-      final profiles = await _loadAllProfiles(activeProfile);
-      final target = _findMentionedProfile(lower, profiles) ?? activeProfile;
-      final ageUpdate = HealthMemoryEngine.extractAgeUpdate(text, target);
+    // A first-person statement cannot silently update another family member.
+    if (canAct &&
+        activeProfile != null &&
+        RegExp(r'\b(age|turned|old|umar|i was)\b|عمر').hasMatch(lower)) {
+      final scope = await _scopeCommand(lower, activeProfile);
+      final target = scope?.profile ?? activeProfile;
+      final words = scope?.named == true
+          ? scope!.words.replaceFirst(
+              RegExp(r'^(?:(?:set|change|update) )?age (?:to|is) '),
+              'my age is ',
+            )
+          : text;
+      final ageUpdate = HealthMemoryEngine.extractAgeUpdate(words, target);
       if (ageUpdate != null) {
+        if (scope == null ||
+            (scope.named && !RegExp(r'^my age is \d{1,3}$').hasMatch(words)) ||
+            (!scope.named && needsSelfProfile(lower, target))) {
+          return _clarifyProfile(lang, sw);
+        }
         final nowMs = DateTime.now().millisecondsSinceEpoch;
         final updatedProfile = target.copyWith(
           age: ageUpdate.newAge,
@@ -349,7 +440,8 @@ class LocalIntentRouter {
             profileId: target.id,
             category: 'profile_update',
             topic: 'age',
-            summary: 'Updated $firstName\'s age from $prevAge to ${ageUpdate.newAge}.',
+            summary:
+                'Updated $firstName\'s age from $prevAge to ${ageUpdate.newAge}.',
             status: 'updated',
             recordedDate: HealthMemoryEngine.formatIsoDate(DateTime.now()),
             isSensitive: false,
@@ -364,12 +456,14 @@ class LocalIntentRouter {
             lang,
             en: 'Updated $firstName\'s age from $prevAge to ${ageUpdate.newAge} in your profile and saved it to health memory.',
             ur: '$firstName کی عمر $prevAge سے تبدیل کر کے ${ageUpdate.newAge} سال محفوظ کر دی گئی ہے۔',
-            urLatn: '$firstName ki umar $prevAge se update kar ke ${ageUpdate.newAge} saal save kar di gayi hai.',
+            urLatn:
+                '$firstName ki umar $prevAge se update kar ke ${ageUpdate.newAge} saal save kar di gayi hai.',
             ps: 'د $firstName عمر له $prevAge څخه ${ageUpdate.newAge} ته تازه او خوندي شو.',
             hi: '$firstName की उम्र $prevAge से अपडेट करके ${ageUpdate.newAge} वर्ष सेव कर दी गई है।',
           ),
           toolName: 'local_profile_age_update',
-          traceSummary: 'age $prevAge → ${ageUpdate.newAge} saved locally & queued for sync',
+          traceSummary:
+              'age $prevAge → ${ageUpdate.newAge} saved locally & queued for sync',
           durationMs: sw.elapsedMilliseconds,
           mutatedProfiles: true,
         );
@@ -392,13 +486,25 @@ class LocalIntentRouter {
         title: 'Health Memory Recall',
         reply: reply,
         toolName: 'local_memory_recall',
-        traceSummary: '${matches.length} matching memory item(s) retrieved from SQLite',
+        traceSummary:
+            '${matches.length} matching memory item(s) retrieved from SQLite',
         durationMs: sw.elapsedMilliseconds,
       );
     }
 
     // 4d. Validated Previous Vital Readings History Lookup
     //     (e.g. "Show me my previous blood pressure readings." / "Show sugar history")
+    if (canAct &&
+        RegExp(r'^(?:log|save|record|add)\b').hasMatch(lower) &&
+        RegExp(r'\b(?:bp|blood pressure|mmhg)\b|بلڈ پریشر').hasMatch(lower)) {
+      return LocalIntentOutcome(
+        title: 'Blood pressure',
+        reply: 'I can explain a blood pressure reading, but I can’t save it.',
+        toolName: 'local_bp_read_only',
+        traceSummary: 'No changes made',
+        durationMs: sw.elapsedMilliseconds,
+      );
+    }
     final vitalHistoryOutcome = await _tryVitalHistoryLookup(
       lower: lower,
       activeProfile: activeProfile,
@@ -407,33 +513,31 @@ class LocalIntentRouter {
     );
     if (vitalHistoryOutcome != null) return vitalHistoryOutcome;
 
-    // 5. Direct Vital Logging (BP or explicit sugar log command)
-    final bpResult = await _tryLogBp(
-      text: text,
-      lower: lower,
-      activeProfile: activeProfile,
-      lang: lang,
-      sw: sw,
-    );
-    if (bpResult != null) return bpResult;
+    // 5. Direct sugar logging
+    if (canAct) {
+      final sugarResult = await _tryLogSugar(
+        lower: lower,
+        activeProfile: activeProfile,
+        lang: lang,
+        sw: sw,
+      );
+      if (sugarResult != null) return sugarResult;
 
-    final sugarResult = await _tryLogSugar(
-      text: text,
-      lower: lower,
-      activeProfile: activeProfile,
-      lang: lang,
-      sw: sw,
-    );
-    if (sugarResult != null) return sugarResult;
+      // 6. Mark Next Dose Taken / Skipped (supports named profile e.g. "mark Ammi dose taken")
+      final doseAction = await _tryDoseAction(
+        lower: lower,
+        activeProfile: activeProfile,
+        lang: lang,
+        sw: sw,
+      );
+      if (doseAction != null) return doseAction;
+    }
 
-    // 6. Mark Next Dose Taken / Skipped (supports named profile e.g. "mark Ammi dose taken")
-    final doseAction = await _tryDoseAction(
-      lower: lower,
-      activeProfile: activeProfile,
-      lang: lang,
-      sw: sw,
-    );
-    if (doseAction != null) return doseAction;
+    // Explicit In-App Screen Navigation Commands
+    if (canAct && allowNavigation && text.split(RegExp(r'\s+')).length <= 5) {
+      final nav = _matchNavigation(lower, sw);
+      if (nav != null) return nav;
+    }
 
     // 7. Live Medicine Notification / Reminder Status Check (e.g. "did you notify Ammi for medicine?")
     if (_isNotificationStatusQuery(lower)) {
@@ -445,7 +549,7 @@ class LocalIntentRouter {
     }
 
     // 8a. Add / Remove Recommended Food directly on Home (works 100% offline & online!)
-    if (activeProfile != null) {
+    if (canAct && activeProfile != null) {
       final addFoodOut = await _tryAddOrRemoveRecommendedFood(
         text: text,
         lower: lower,
@@ -484,13 +588,6 @@ class LocalIntentRouter {
       }
     }
 
-    // 10. Explicit In-App Screen Navigation Commands
-    if (allowNavigation && text.split(RegExp(r'\s+')).length <= 5) {
-      final nav = _matchNavigation(lower, sw);
-      if (nav != null) return nav;
-    }
-
-    // Not a Tier-1 local task → pass seamlessly to Online Gemini (Tier 3) or Offline Gemma (Tier 2).
     return null;
   }
 
@@ -534,27 +631,32 @@ class LocalIntentRouter {
     String lower,
     List<FamilyProfile> profiles,
   ) {
-    if (profiles.isEmpty) return null;
+    return profiles
+        .where(
+          (p) =>
+              _profileNames(p)
+                  .any((name) => _namePattern(name).hasMatch(lower)),
+        )
+        .singleOrNull;
+  }
 
-    // Direct name or first-name token match first (most accurate)
-    for (final p in profiles) {
-      final full = p.name.toLowerCase().trim();
-      if (full.length >= 2 && lower.contains(full)) return p;
-      final tokens = full
-          .replaceAll(RegExp(r'[()]+'), ' ')
-          .split(RegExp(r'\s+'))
-          .where((t) => t.length >= 3);
-      for (final token in tokens) {
-        if (RegExp('\\b${RegExp.escape(token)}\\b').hasMatch(lower)) {
-          return p;
-        }
-      }
-    }
+  RegExp _namePattern(String name) => RegExp(
+    r"(^|\s)(?:for\s+)?" + RegExp.escape(name) + r"(?:['’]s)?(?=$|[\s?.!,])",
+  );
 
-    // Common Pakistani family relation aliases
+  Set<String> _profileNames(FamilyProfile profile) {
     const relationAliases = <String, List<String>>{
       'mother': ['ammi', 'ami', 'mama', 'mom', 'mother', 'walida', 'امی'],
-      'father': ['abu', 'abbu', 'abba', 'papa', 'dad', 'father', 'walid', 'ابو'],
+      'father': [
+        'abu',
+        'abbu',
+        'abba',
+        'papa',
+        'dad',
+        'father',
+        'walid',
+        'ابو',
+      ],
       'brother': ['bhai', 'brother'],
       'sister': ['baji', 'api', 'sister'],
       'wife': ['wife', 'begum'],
@@ -562,49 +664,83 @@ class LocalIntentRouter {
       'self': ['myself', 'my own'],
     };
 
-    for (final p in profiles) {
-      final rel = p.relation.toLowerCase().trim();
-      if (rel.length >= 3 &&
-          RegExp('\\b${RegExp.escape(rel)}\\b').hasMatch(lower)) {
-        return p;
-      }
-      for (final entry in relationAliases.entries) {
-        if (rel.contains(entry.key) &&
-            entry.value.any(
-              (alias) =>
-                  RegExp('\\b${RegExp.escape(alias)}\\b').hasMatch(lower) ||
-                  lower.contains(alias),
-            )) {
-          return p;
-        }
-      }
-    }
-    return null;
+    final full = profile.name.toLowerCase().trim();
+    final relation = profile.relation.toLowerCase().trim();
+    return {
+      full,
+      relation,
+      ...full.replaceAll(RegExp(r'[()]+'), ' ').split(RegExp(r'\s+')),
+      ...?relationAliases[relation],
+    }..removeWhere((name) => name.length < 2);
   }
 
+  // Strip only an identified member from a command. Unknown names remain
+  // unmatched by the command grammar; shared aliases never select a member.
+  Future<_CommandScope?> _scopeCommand(
+    String words,
+    FamilyProfile? active,
+  ) async {
+    final profiles = await _loadAllProfiles(active);
+    final matches = <String, _CommandScope>{};
+    for (final profile in profiles) {
+      for (final name in _profileNames(profile)) {
+        final pattern = _namePattern(name);
+        if (!pattern.hasMatch(words)) continue;
+        matches[profile.id] = (
+          named: true,
+          profile: profile,
+          words: words
+              .replaceFirst(pattern, ' ')
+              .trim()
+              .replaceAll(RegExp(r'\s+'), ' '),
+        );
+        break;
+      }
+    }
+    if (matches.isNotEmpty) return matches.values.singleOrNull;
+    return active == null
+        ? null
+        : (profile: active, words: words, named: false);
+  }
+
+  LocalIntentOutcome _clarifyProfile(String lang, Stopwatch sw) =>
+      LocalIntentOutcome(
+        title: 'Which family member?',
+        reply: _tr(
+          lang,
+          en: 'Whose record should I update? Select your own profile or include the family member’s name. Nothing was changed.',
+          ur: 'کس کا ریکارڈ بدلنا ہے؟ اپنا پروفائل منتخب کریں یا گھر والے کا نام بتائیں۔ کوئی تبدیلی نہیں ہوئی۔',
+          urLatn: 'Kis ka record update karna hai? Apni profile chunein ya ghar walay ka naam batayein. Koi tabdeeli nahi hui.',
+          ps: 'د چا ریکارډ بدل کړم؟ خپل پروفایل وټاکئ یا د کورنۍ د غړي نوم ووایاست. بدلون نه دی شوی.',
+          hi: 'किसका रिकॉर्ड बदलना है? अपनी प्रोफ़ाइल चुनें या परिवार के सदस्य का नाम बताएं। कोई बदलाव नहीं हुआ।',
+        ),
+        toolName: 'local_profile_clarification',
+        traceSummary: 'Family member needs confirmation',
+        durationMs: sw.elapsedMilliseconds,
+      );
+
+  LocalIntentOutcome _clarifyVital(Stopwatch sw) => LocalIntentOutcome(
+    title: 'Check the reading',
+    reply: 'Please check the numbers and units on your device. No reading was saved.',
+    toolName: 'local_vital_clarification',
+    traceSummary: 'Reading or unit needs confirmation',
+    durationMs: sw.elapsedMilliseconds,
+  );
+
   HecwaLanguage? _matchAssistantLanguageCommand(String lower) {
-    final hasIntentVerb = RegExp(
-      r'\b(language|speak|talk|reply|switch|change|use|set)\b',
-    ).hasMatch(lower);
-    if (!hasIntentVerb) return null;
-    if (lower.contains('roman urdu') || lower.contains('roman')) {
-      return HecwaLanguage.romanUrdu;
-    }
-    if (lower.contains('urdu') || lower.contains('اردو')) {
-      return HecwaLanguage.urdu;
-    }
-    if (lower.contains('pashto') ||
-        lower.contains('pushto') ||
-        lower.contains('پښتو')) {
-      return HecwaLanguage.pashto;
-    }
-    if (lower.contains('hindi') || lower.contains('हिन्दी')) {
-      return HecwaLanguage.hindi;
-    }
-    if (lower.contains('english')) {
-      return HecwaLanguage.english;
-    }
-    return null;
+    final command = RegExp(
+      r'^(?:language|speak|talk|reply|switch|change|use|set)(?: (?:the |my )?(?:ai |assistant )?language)?(?: in| to)? (.+)$',
+    ).firstMatch(lower);
+    return switch (command?.group(1)) {
+      'roman urdu' || 'roman' => HecwaLanguage.romanUrdu,
+      'urdu' || 'اردو' => HecwaLanguage.urdu,
+      'pashto' || 'pushto' || 'پښتو' => HecwaLanguage.pashto,
+      'hindi' || 'हिन्दी' => HecwaLanguage.hindi,
+      'punjabi' || 'پنجابی' => HecwaLanguage.punjabi,
+      'sindhi' || 'سنڌي' => HecwaLanguage.sindhi,
+      'english' => HecwaLanguage.english,
+      _ => null,
+    };
   }
 
   bool _isFamilyCountOrListQuery(String lower) {
@@ -634,7 +770,8 @@ class LocalIntentRouter {
   }
 
   bool _isFoodUpdateQuery(String lower) {
-    if (RegExp(r'^(?:refresh|regenerate)\b|update\s+with\s+ai').hasMatch(lower)) {
+    if (RegExp(r'^(?:refresh|regenerate)\b|update\s+with\s+ai')
+        .hasMatch(lower)) {
       return false;
     }
     // Must mention food/fruit/diet/meal/khana/phal AND ask for recommendations,
@@ -660,17 +797,28 @@ class LocalIntentRouter {
     required Stopwatch sw,
   }) async {
     final addMatch = RegExp(
-      r'(?:add|save|put|include)\s+(.+?)\s+(?:to|in|into)\s+(?:my\s+|the\s+)?(?:recommend\w*\s+foods?|food\s+guide|foods?\s+list|diet\s+guide|diet)',
+      r'^(?:add|save|put|include)\s+(.+?)\s+(?:to|in|into)\s+(?:my\s+|the\s+)?(?:recommend\w*\s+foods?|food\s+guide|foods?\s+list|diet\s+guide|diet)$',
       caseSensitive: false,
     ).firstMatch(text);
     if (addMatch != null) {
+      if (needsSelfProfile(lower, activeProfile)) {
+        return _clarifyProfile(lang, sw);
+      }
       var foodName = addMatch.group(1)!.trim();
       foodName = foodName
-          .replaceAll(RegExp(r'^(?:this\s+food\s*:?\s*|food\s+|fruit\s+|some\s+|a\s+|an\s+)', caseSensitive: false), '')
+          .replaceAll(
+            RegExp(
+              r'^(?:this\s+food\s*:?\s*|food\s+|fruit\s+|some\s+|a\s+|an\s+)',
+              caseSensitive: false,
+            ),
+            '',
+          )
           .trim();
       if (foodName.isEmpty ||
-          RegExp(r'^(?:this|that|it|this\s+food|these\s+foods?)$', caseSensitive: false)
-              .hasMatch(foodName)) {
+          RegExp(
+            r'^(?:this|that|it|this\s+food|these\s+foods?)$',
+            caseSensitive: false,
+          ).hasMatch(foodName)) {
         // Let Online Gemini resolve pronouns like "add this food" from prior turn history!
         return null;
       }
@@ -693,10 +841,13 @@ class LocalIntentRouter {
     }
 
     final removeMatch = RegExp(
-      r'(?:remove|delete)\s+(.+?)\s+from\s+(?:my\s+|the\s+)?(?:recommend\w*\s+foods?|food\s+guide|foods?\s+list|diet)',
+      r'^(?:remove|delete)\s+(.+?)\s+from\s+(?:my\s+|the\s+)?(?:recommend\w*\s+foods?|food\s+guide|foods?\s+list|diet)$',
       caseSensitive: false,
     ).firstMatch(text);
     if (removeMatch != null) {
+      if (needsSelfProfile(lower, activeProfile)) {
+        return _clarifyProfile(lang, sw);
+      }
       final foodName = removeMatch.group(1)!.trim();
       if (foodName.isNotEmpty) {
         final profiles = await _loadAllProfiles(activeProfile);
@@ -728,10 +879,13 @@ class LocalIntentRouter {
     required Stopwatch sw,
   }) async {
     final allergyMatch = RegExp(
-      r'(?:add|save|record)\s+(?:allergy\s+|my\s+allergy\s+to\s+)(.+?)(?:\s+to\s+(?:my\s+)?profile)?$',
+      r'^(?:add|save|record)\s+(?:allergy\s+|my\s+allergy\s+to\s+)(.+?)(?:\s+to\s+(?:my\s+)?profile)?$',
       caseSensitive: false,
     ).firstMatch(text);
     if (allergyMatch != null) {
+      if (needsSelfProfile(lower, activeProfile)) {
+        return _clarifyProfile(lang, sw);
+      }
       final item = allergyMatch.group(1)!.trim();
       if (item.length >= 2 && item.length <= 40) {
         final out = await _toolkit.executeTool(
@@ -752,10 +906,13 @@ class LocalIntentRouter {
     }
 
     final condMatch = RegExp(
-      r'(?:add|save|record)\s+(?:condition\s+|my\s+condition\s+)(.+?)(?:\s+to\s+(?:my\s+)?profile)?$',
+      r'^(?:add|save|record)\s+(?:condition\s+|my\s+condition\s+)(.+?)(?:\s+to\s+(?:my\s+)?profile)?$',
       caseSensitive: false,
     ).firstMatch(text);
     if (condMatch != null) {
+      if (needsSelfProfile(lower, activeProfile)) {
+        return _clarifyProfile(lang, sw);
+      }
       final item = condMatch.group(1)!.trim();
       if (item.length >= 2 && item.length <= 40) {
         final out = await _toolkit.executeTool(
@@ -786,13 +943,13 @@ class LocalIntentRouter {
     final results = await Future.wait([
       localDb.getMedications(target.id),
       localDb.getDoseLogs(target.id),
-      _pendingRemindersLoader(target.id).catchError(
-        (_) => const <({String title, String body})>[],
-      ),
+      _pendingRemindersLoader(target.id)
+          .catchError((_) => const <({String title, String body})>[]),
     ]);
-    final activeMeds = (results[0] as List<MedicationRecord>)
-        .where((m) => m.active)
-        .toList();
+    final activeMeds = _scheduledOn(
+      results[0] as List<MedicationRecord>,
+      DateTime.now(),
+    );
     final logs = results[1] as List<DoseLogRecord>;
     final pendingAlarms = results[2] as List<({String title, String body})>;
 
@@ -803,7 +960,9 @@ class LocalIntentRouter {
       date: today,
     );
     final takenCount = slots.where((s) => s.isTaken).length;
-    final pendingSlots = slots.where((s) => !s.isTaken && !s.isSkipped).toList();
+    final pendingSlots = slots
+        .where((s) => !s.isTaken && !s.isSkipped)
+        .toList();
 
     if (activeMeds.isEmpty && pendingAlarms.isEmpty) {
       return LocalIntentOutcome(
@@ -812,7 +971,8 @@ class LocalIntentRouter {
           lang,
           en: 'No medicine reminders are set for $firstName yet. Scan a prescription or add a medicine in Tracker to turn on alerts.',
           ur: '$firstName کے لیے ابھی کوئی دوائی یاد دہانی سیٹ نہیں ہے۔ نسخہ اسکین کریں یا ٹریکر میں دوائی شامل کریں۔',
-          urLatn: '$firstName ke liye abhi koi dawai reminder set nahi hai. Parchi scan karein ya Tracker mein add karein.',
+          urLatn:
+              '$firstName ke liye abhi koi dawai reminder set nahi hai. Parchi scan karein ya Tracker mein add karein.',
           ps: 'د $firstName لپاره تر اوسه د درملو یادونه نه ده تنظیم شوې. نسخه سکین کړئ یا په ټریکر کې درمل اضافه کړئ.',
           hi: '$firstName के लिए अभी कोई दवा रिमाइंडर सेट नहीं है। पर्चा स्कैन करें या ट्रैकर में दवा जोड़ें।',
         ),
@@ -836,7 +996,8 @@ class LocalIntentRouter {
         lang,
         en: 'Yes — $firstName has ${pendingAlarms.length} active reminder${pendingAlarms.length == 1 ? '' : 's'} scheduled: $list.${nextText.isNotEmpty ? ' Next pending dose: $nextText.' : ' All doses for today are taken.'}',
         ur: 'جی ہاں — $firstName کی ${pendingAlarms.length} دوائی یاد دہانیاں فعال ہیں: $list۔${nextText.isNotEmpty ? ' اگلی باقی خوراک: $nextText۔' : ' آج کی تمام خوراکیں لی جا چکی ہیں۔'}',
-        urLatn: 'Ji haan — $firstName ki ${pendingAlarms.length} active reminders set hain: $list.${nextText.isNotEmpty ? ' Agli pending dose: $nextText.' : ' Aaj ki saari doses mukammal hain.'}',
+        urLatn:
+            'Ji haan — $firstName ki ${pendingAlarms.length} active reminders set hain: $list.${nextText.isNotEmpty ? ' Agli pending dose: $nextText.' : ' Aaj ki saari doses mukammal hain.'}',
         ps: 'هو — د $firstName لپاره ${pendingAlarms.length} فعال یادونې تنظیم دي: $list.${nextText.isNotEmpty ? ' راتلونکې پاتې خوراک: $nextText.' : ' د نن ټول خوراکونه اخیستل شوي دي.'}',
         hi: 'हाँ — $firstName के लिए ${pendingAlarms.length} दवा रिमाइंडर सक्रिय हैं: $list।${nextText.isNotEmpty ? ' अगली बाकी खुराक: $nextText।' : ' आज की सभी खुराक पूरी हो चुकी हैं।'}',
       );
@@ -845,7 +1006,8 @@ class LocalIntentRouter {
         lang,
         en: 'Yes — $firstName has ${slots.length} scheduled medicine reminder${slots.length == 1 ? '' : 's'} today ($takenCount taken, ${pendingSlots.length} pending).${nextText.isNotEmpty ? ' Next pending dose: $nextText.' : ' All doses for today are marked taken.'}',
         ur: 'جی ہاں — $firstName کی آج ${slots.length} خوراکیں مقرر ہیں ($takenCount لی گئیں، ${pendingSlots.length} باقی)۔${nextText.isNotEmpty ? ' اگلی خوراک: $nextText۔' : ' آج کی تمام خوراکیں مکمل ہیں۔'}',
-        urLatn: 'Ji haan — $firstName ki aaj ${slots.length} doses scheduled hain ($takenCount taken, ${pendingSlots.length} pending).${nextText.isNotEmpty ? ' Agli dose: $nextText.' : ' Aaj ki saari doses mukammal hain.'}',
+        urLatn:
+            'Ji haan — $firstName ki aaj ${slots.length} doses scheduled hain ($takenCount taken, ${pendingSlots.length} pending).${nextText.isNotEmpty ? ' Agli dose: $nextText.' : ' Aaj ki saari doses mukammal hain.'}',
         ps: 'هو — د $firstName نن ${slots.length} خوراکونه تنظیم دي ($takenCount اخیستل شوي، ${pendingSlots.length} پاتې).${nextText.isNotEmpty ? ' راتلونکی خوراک: $nextText.' : ' ټول خوراکونه بشپړ شوي دي.'}',
         hi: 'हाँ — $firstName की आज ${slots.length} खुराक तय हैं ($takenCount ली जा चुकीं, ${pendingSlots.length} बाकी)।${nextText.isNotEmpty ? ' अगली खुराक: $nextText।' : ' आज की सभी खुराक पूरी हैं।'}',
       );
@@ -887,9 +1049,10 @@ class LocalIntentRouter {
       localDb.getMedications(target.id),
       localDb.getDoseLogs(target.id),
     ]);
-    final activeMeds = (results[0] as List<MedicationRecord>)
-        .where((m) => m.active)
-        .toList();
+    final activeMeds = _scheduledOn(
+      results[0] as List<MedicationRecord>,
+      DateTime.now(),
+    );
     final logs = results[1] as List<DoseLogRecord>;
     final today = DateTime.now();
     final slots = TrackerAnalytics.buildSlotsForDate(
@@ -906,7 +1069,8 @@ class LocalIntentRouter {
           lang,
           en: 'No active medicines are scheduled for $firstName today. Scan a prescription to add reminders.',
           ur: '$firstName کے لیے آج کوئی فعال دوائی مقرر نہیں ہے۔ یاد دہانی کے لیے نسخہ اسکین کریں۔',
-          urLatn: '$firstName ke liye aaj koi active dawai scheduled nahi hai. Reminders ke liye parchi scan karein.',
+          urLatn:
+              '$firstName ke liye aaj koi active dawai scheduled nahi hai. Reminders ke liye parchi scan karein.',
           ps: 'د $firstName لپاره نن هیڅ فعال درمل نه دي تنظیم شوي. نسخه سکین کړئ.',
           hi: '$firstName के लिए आज कोई सक्रिय दवा तय नहीं है। रिमाइंडर के लिए पर्चा स्कैन करें।',
         ),
@@ -918,7 +1082,9 @@ class LocalIntentRouter {
 
     final takenCount = slots.where((s) => s.isTaken).length;
     final pending = slots.where((s) => !s.isTaken && !s.isSkipped).toList();
-    final lowStock = activeMeds.where((m) => m.stock > 0 && m.stock <= 5).toList();
+    final lowStock = activeMeds
+        .where((m) => m.stock > 0 && m.stock <= 5)
+        .toList();
 
     final buf = StringBuffer();
     if (pending.isEmpty) {
@@ -927,7 +1093,8 @@ class LocalIntentRouter {
           lang,
           en: 'All ${slots.length} doses for $firstName are complete today ($takenCount/${slots.length} taken).',
           ur: '$firstName کی آج کی تمام ${slots.length} خوراکیں مکمل ہو چکی ہیں ($takenCount/${slots.length})۔',
-          urLatn: '$firstName ki aaj ki saari ${slots.length} doses mukammal ho gayi hain ($takenCount/${slots.length}).',
+          urLatn:
+              '$firstName ki aaj ki saari ${slots.length} doses mukammal ho gayi hain ($takenCount/${slots.length}).',
           ps: 'د $firstName د نن ټول ${slots.length} خوراکونه بشپړ شوي دي ($takenCount/${slots.length}).',
           hi: '$firstName की आज की सभी ${slots.length} खुराक पूरी हो चुकी हैं ($takenCount/${slots.length})।',
         ),
@@ -940,7 +1107,8 @@ class LocalIntentRouter {
           lang,
           en: '$firstName has ${pending.length} pending dose${pending.length == 1 ? '' : 's'} today ($takenCount/${slots.length} taken). Next: ${next.medication.brand} ${next.medication.strength} at ${next.time} ($foodLabel).',
           ur: '$firstName کی آج ${pending.length} خوراکیں باقی ہیں ($takenCount/${slots.length} لی گئیں)۔ اگلی خوراک: ${next.medication.brand} ${next.medication.strength} بوقت ${next.time} ($foodLabel)۔',
-          urLatn: '$firstName ki aaj ${pending.length} doses pending hain ($takenCount/${slots.length} taken). Agli dose: ${next.medication.brand} ${next.medication.strength} at ${next.time} ($foodLabel).',
+          urLatn:
+              '$firstName ki aaj ${pending.length} doses pending hain ($takenCount/${slots.length} taken). Agli dose: ${next.medication.brand} ${next.medication.strength} at ${next.time} ($foodLabel).',
           ps: 'د $firstName نن ${pending.length} خوراکونه پاتې دي ($takenCount/${slots.length} اخیستل شوي). راتلونکی: ${next.medication.brand} ${next.medication.strength} په ${next.time} ($foodLabel).',
           hi: '$firstName की आज ${pending.length} खुराक बाकी हैं ($takenCount/${slots.length} ली गईं)। अगली खुराक: ${next.medication.brand} ${next.medication.strength} ${next.time} पर ($foodLabel)।',
         ),
@@ -959,7 +1127,9 @@ class LocalIntentRouter {
     }
 
     if (lowStock.isNotEmpty) {
-      final names = lowStock.map((m) => '${m.brand} (${m.stock} left)').join(', ');
+      final names = lowStock
+          .map((m) => '${m.brand} (${m.stock} left)')
+          .join(', ');
       buf.writeln(
         _tr(
           lang,
@@ -982,7 +1152,7 @@ class LocalIntentRouter {
     );
   }
 
-  Future<LocalIntentOutcome> _buildFoodUpdateOutcome(
+  Future<LocalIntentOutcome?> _buildFoodUpdateOutcome(
     FamilyProfile target,
     String lower,
     String lang,
@@ -990,10 +1160,15 @@ class LocalIntentRouter {
   ) async {
     final firstName = target.name.split(' ').first;
     final guide = DietGuide.fromMap(target.dietGuide);
-    final wantsFreshSuggestion = RegExp(
-      r'\b(suggest|based\s+on\s+my|should\s+i\s+eat|for\s+my\s+(?:profile|info|information|health)|recommend\s+(?:me|some|good|best))\b',
-    ).hasMatch(lower);
-    if (guide.isEmpty || wantsFreshSuggestion) {
+    final wantsFreshSuggestion =
+        allowsAssistantAction(lower) &&
+        RegExp(r'^(?:suggest|recommend)\b').hasMatch(lower);
+    if (guide.isEmpty && !wantsFreshSuggestion) return null;
+    if (wantsFreshSuggestion) {
+      if (needsSelfProfile(lower, target) &&
+          _findMentionedProfile(lower, [target]) == null) {
+        return _clarifyProfile(lang, sw);
+      }
       final toolOut = await _toolkit.executeTool(
         name: 'suggest_foods_for_profile',
         args: {'saveToHome': true},
@@ -1005,7 +1180,8 @@ class LocalIntentRouter {
         reply: toolOut.humanSummary,
         toolName: 'suggest_foods_for_profile',
         traceSummary:
-            toolOut.actionBadge ?? 'Personalized food guide generated for ${target.name}',
+            toolOut.actionBadge ??
+            'Personalized food guide generated for ${target.name}',
         durationMs: sw.elapsedMilliseconds,
         mutatedProfiles: toolOut.mutatedProfiles,
       );
@@ -1013,7 +1189,11 @@ class LocalIntentRouter {
 
     String formatItems(List<FoodRecommendationItem> items) => items
         .take(3)
-        .map((f) => f.shortPortion.isNotEmpty ? '${f.name} (${f.shortPortion})' : f.name)
+        .map(
+          (f) => f.shortPortion.isNotEmpty
+              ? '${f.name} (${f.shortPortion})'
+              : f.name,
+        )
         .join(', ');
 
     final buf = StringBuffer();
@@ -1080,20 +1260,26 @@ class LocalIntentRouter {
   }) async {
     if (activeProfile == null) return null;
     final asksHistory = RegExp(
-      r'\b(previous|past|recent|last|history|readings?|records?|log|logs|trend|show\s+me\s+(?:my\s+)?)\b|پچھل|پرانی|ریکارڈ|ریڈنگ',
+      r'\b(previous|past|recent|last|latest|history|readings?|records?|log|logs|trend|show\s+me\s+(?:my\s+)?)\b|پچھل|پرانی|ریکارڈ|ریڈنگ',
       caseSensitive: false,
       unicode: true,
     ).hasMatch(lower);
-    if (!asksHistory) return null;
+    if (!asksHistory || RegExp(r'\d').hasMatch(lower.replaceAll('hba1c', ''))) {
+      return null;
+    }
 
     String? vitalType;
     String label;
-    if (RegExp(r'\b(bp|blood\s*pressure)\b|بلڈ\s*پریشر|فشار', unicode: true)
-        .hasMatch(lower)) {
+    if (RegExp(
+      r'\b(bp|blood\s*pressure)\b|بلڈ\s*پریشر|فشار',
+      unicode: true,
+    ).hasMatch(lower)) {
       vitalType = 'bp';
       label = 'blood pressure';
-    } else if (RegExp(r'\b(sugar|glucose)\b|شوگر', unicode: true)
-        .hasMatch(lower)) {
+    } else if (RegExp(
+      r'\b(sugar|glucose)\b|شوگر',
+      unicode: true,
+    ).hasMatch(lower)) {
       vitalType = 'sugar';
       label = 'blood sugar';
     } else if (lower.contains('hba1c')) {
@@ -1103,11 +1289,6 @@ class LocalIntentRouter {
       vitalType = 'cholesterol';
       label = 'cholesterol';
     } else {
-      return null;
-    }
-
-    // Do not intercept if the user is providing a new BP reading (e.g., "bp 140/90")
-    if (vitalType == 'bp' && RegExp(r'\d{2,3}\s*/\s*\d{2,3}').hasMatch(lower)) {
       return null;
     }
 
@@ -1121,9 +1302,9 @@ class LocalIntentRouter {
         title: '$firstName\'s $label history',
         reply: _tr(
           lang,
-          en: 'No $label readings are saved for $firstName yet. You can log one anytime by saying e.g. "BP 125/80" or "sugar 115".',
-          ur: '$firstName کی ابھی کوئی $label ریڈنگ محفوظ نہیں ہے۔ آپ "BP 125/80" یا "sugar 115" لکھ کر محفوظ کر سکتے ہیں۔',
-          urLatn: '$firstName ki abhi koi $label reading saved nahi hai. Aap "BP 125/80" ya "sugar 115" keh kar log kar sakte hain.',
+          en: 'No $label readings are saved for $firstName yet.',
+          ur: '$firstName کی ابھی کوئی $label ریڈنگ محفوظ نہیں ہے۔',
+          urLatn: '$firstName ki abhi koi $label reading saved nahi hai.',
           ps: 'د $firstName لپاره تر اوسه کومه ریډنګ نه ده خوندي شوې.',
           hi: '$firstName की अभी कोई $label रीडिंग सेव नहीं है।',
         ),
@@ -1135,16 +1316,21 @@ class LocalIntentRouter {
 
     final sorted = List<VitalRecord>.from(rows)
       ..sort((a, b) => b.takenAt.compareTo(a.takenAt));
-    final lines = sorted.take(6).map((v) {
-      final dateStr = HealthMemoryEngine.formatIsoDate(
-        DateTime.fromMillisecondsSinceEpoch(v.takenAt),
-      );
-      final reading = v.type == 'bp' && v.secondaryValue != null
-          ? '${v.value.toInt()}/${v.secondaryValue!.toInt()} ${v.unit}'
-          : '${v.value.toStringAsFixed(v.value % 1 == 0 ? 0 : 1)} ${v.unit}';
-      final notePart = v.note.trim().isNotEmpty ? ' · ${v.note.trim()}' : '';
-      return '• $dateStr — $reading$notePart';
-    }).join('\n');
+    final lines = sorted
+        .take(lower.contains('latest') ? 1 : 6)
+        .map((v) {
+          final dateStr = HealthMemoryEngine.formatIsoDate(
+            DateTime.fromMillisecondsSinceEpoch(v.takenAt),
+          );
+          final reading = v.type == 'bp' && v.secondaryValue != null
+              ? '${v.value.toInt()}/${v.secondaryValue!.toInt()} ${v.unit}'
+              : '${v.value.toStringAsFixed(v.value % 1 == 0 ? 0 : 1)} ${v.unit}';
+          final notePart = v.note.trim().isNotEmpty
+              ? ' · ${v.note.trim()}'
+              : '';
+          return '• $dateStr — $reading$notePart';
+        })
+        .join('\n');
 
     final insight = VitalTrendEvaluator.evaluate(rows);
     final trendLine = insight != null ? '\n\n${insight.guidanceNote}' : '';
@@ -1165,109 +1351,36 @@ class LocalIntentRouter {
     );
   }
 
-  Future<LocalIntentOutcome?> _tryLogBp({
-    required String text,
-    required String lower,
-    required FamilyProfile? activeProfile,
-    required String lang,
-    required Stopwatch sw,
-  }) async {
-    final bpMatch = RegExp(
-      r'(?:bp|blood\s*pressure|فشار|بلڈ\s*پریشر)[^\d]{0,16}(8\d|9\d|1\d{2}|2[0-4]\d)\s*/\s*(4\d|5\d|6\d|7\d|8\d|9\d|1[0-4]\d)',
-      caseSensitive: false,
-      unicode: true,
-    ).firstMatch(text);
-    if (bpMatch == null) return null;
-
-    // Only intercept short direct logging phrases; let clinical symptom questions go to LLM
-    if (text.split(RegExp(r'\s+')).length > 10 ||
-        lower.contains('?') ||
-        lower.contains('why') ||
-        lower.contains('what should')) {
-      return null;
-    }
-
-    final profiles = await _loadAllProfiles(activeProfile);
-    final target = _findMentionedProfile(lower, profiles) ?? activeProfile;
-    if (target == null) return null;
-
-    final sys = double.tryParse(bpMatch.group(1)!);
-    final dia = double.tryParse(bpMatch.group(2)!);
-    if (sys == null || dia == null) return null;
-
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final existing = await localDb.getVitals(target.id, type: 'bp');
-    final record = VitalRecord(
-      id: HecwaId.prefixed('vital_loc'),
-      profileId: target.id,
-      type: 'bp',
-      value: sys,
-      secondaryValue: dia,
-      unit: 'mmHg',
-      source: 'chat',
-      note: 'Logged via On-Device Hecwa',
-      takenAt: now,
-      updatedAt: now,
-    );
-    await syncService.saveVital(record);
-    final insight = VitalTrendEvaluator.evaluate([...existing, record]);
-    final firstName = target.name.split(' ').first;
-    final summary = VitalLoggedSummary(
-      type: 'bp',
-      value: sys,
-      secondaryValue: dia,
-      unit: 'mmHg',
-      deltaNote: insight?.guidanceNote ?? 'Saved to $firstName\'s Sehat File.',
-      isConcerning: insight?.isElevated ?? (sys >= 140 || dia >= 90),
-    );
-
-    return LocalIntentOutcome(
-      title: 'Logged BP ${sys.toInt()}/${dia.toInt()} mmHg',
-      reply: _tr(
-        lang,
-        en: 'Saved $firstName\'s blood pressure (${sys.toInt()}/${dia.toInt()} mmHg) to Sehat File. ${summary.deltaNote}',
-        ur: '$firstName کا بلڈ پریشر (${sys.toInt()}/${dia.toInt()} mmHg) صحت فائل میں محفوظ کر لیا گیا ہے۔ ${summary.deltaNote}',
-        urLatn: '$firstName ka blood pressure (${sys.toInt()}/${dia.toInt()} mmHg) Sehat File mein save ho gaya hai. ${summary.deltaNote}',
-        ps: 'د $firstName د وینې فشار (${sys.toInt()}/${dia.toInt()} mmHg) په روغتیا فایل کې خوندي شو. ${summary.deltaNote}',
-        hi: '$firstName का ब्लड प्रेशर (${sys.toInt()}/${dia.toInt()} mmHg) सेहत फ़ाइल में सेव कर दिया गया है। ${summary.deltaNote}',
-      ),
-      toolName: 'local_vital_log',
-      traceSummary: 'BP ${sys.toInt()}/${dia.toInt()} saved & queued for sync',
-      durationMs: sw.elapsedMilliseconds,
-      vitalLogged: summary,
-      mutatedVitals: true,
-    );
-  }
-
   Future<LocalIntentOutcome?> _tryLogSugar({
-    required String text,
     required String lower,
     required FamilyProfile? activeProfile,
     required String lang,
     required Stopwatch sw,
   }) async {
-    final wantsLog =
-        (lower.contains('log') ||
-            lower.contains('record') ||
-            lower.contains('save') ||
-            lower.startsWith('sugar') ||
-            lower.startsWith('glucose')) &&
-        (lower.contains('sugar') ||
-            lower.contains('glucose') ||
-            lower.contains('شوگر'));
-    if (!wantsLog || text.split(RegExp(r'\s+')).length > 10 || lower.contains('?')) {
+    if (!RegExp(r'sugar|glucose|شوگر').hasMatch(lower)) return null;
+    final scope = await _scopeCommand(lower, activeProfile);
+    if (scope == null) return null;
+    final target = scope.profile;
+    final reading = RegExp(
+      r'^(?:(?:log|record|save) )?(?:my )?(?:blood )?(?:sugar|glucose|شوگر)'
+      r'\s*(?:is |was |: ?|= ?)?([5-9]\d|[1-4]\d{2}|5[0-4]\d)(?:\s*mg/dl)?$',
+    ).firstMatch(scope.words);
+    if (reading == null) {
+      final attemptedLog = RegExp(
+        r'^(?:(?:log|record|save) )?(?:my |mera )?(?:(?:blood )?(?:sugar|glucose)|شوگر)\s*(?:is |was |: ?|= ?)?\d',
+      ).hasMatch(scope.words);
+      if (attemptedLog &&
+          RegExp(r'\b(mmol|kpa|mmhg|mg|dl)\b|^(log|record|save) ')
+              .hasMatch(scope.words)) {
+        return _clarifyVital(sw);
+      }
       return null;
     }
-
-    final numMatch = RegExp(r'\b([5-9]\d|[1-4]\d{2}|5[0-4]\d)\b').firstMatch(text);
-    if (numMatch == null) return null;
-
-    final profiles = await _loadAllProfiles(activeProfile);
-    final target = _findMentionedProfile(lower, profiles) ?? activeProfile;
-    if (target == null) return null;
-
-    final val = double.tryParse(numMatch.group(1)!);
+    final val = double.tryParse(reading.group(1)!);
     if (val == null) return null;
+    if (!scope.named && needsSelfProfile(lower, target)) {
+      return _clarifyProfile(lang, sw);
+    }
 
     final now = DateTime.now().millisecondsSinceEpoch;
     final existing = await localDb.getVitals(target.id, type: 'sugar');
@@ -1299,7 +1412,8 @@ class LocalIntentRouter {
         lang,
         en: 'Saved $firstName\'s blood sugar (${val.toInt()} mg/dL) to Sehat File. ${summary.deltaNote}',
         ur: '$firstName کی بلڈ شوگر (${val.toInt()} mg/dL) صحت فائل میں محفوظ کر لی گئی ہے۔ ${summary.deltaNote}',
-        urLatn: '$firstName ki blood sugar (${val.toInt()} mg/dL) Sehat File mein save ho gayi hai. ${summary.deltaNote}',
+        urLatn:
+            '$firstName ki blood sugar (${val.toInt()} mg/dL) Sehat File mein save ho gayi hai. ${summary.deltaNote}',
         ps: 'د $firstName د وینې شکر (${val.toInt()} mg/dL) په روغتیا فایل کې خوندي شو. ${summary.deltaNote}',
         hi: '$firstName का ब्लड शुगर (${val.toInt()} mg/dL) सेहत फ़ाइल में सेव कर दिया गया है। ${summary.deltaNote}',
       ),
@@ -1317,29 +1431,52 @@ class LocalIntentRouter {
     required String lang,
     required Stopwatch sw,
   }) async {
-    final wantsTake = RegExp(
-      r'\b(mark\s+(?:\w+\s+)?dose\s+taken|mark\s+taken|take\s+next\s+dose|took\s+(?:my\s+)?(?:medicine|dose)|dawai\s+le\s+li)\b|دوائی\s+لے\s+لی',
-      caseSensitive: false,
-      unicode: true,
-    ).hasMatch(lower);
-    final wantsSkip = RegExp(
-      r'\b(skip\s+(?:next\s+)?dose|mark\s+(?:\w+\s+)?dose\s+skipped)\b',
-      caseSensitive: false,
-    ).hasMatch(lower);
-    if (!wantsTake && !wantsSkip) return null;
+    final mark = RegExp(r'^mark (.*?)\b(taken|skipped)(.*)$').firstMatch(lower);
+    final take = RegExp(r'^(?:i (?:just )?took|took|take (?=next ))\s*(.+)$')
+        .firstMatch(lower);
+    final skip = RegExp(r'^(?:skip|(?:i )?skipped) (.+)$').firstMatch(lower);
+    final localPhrase = RegExp(r'^(?:dawai le li|دوائی لے لی)$')
+        .hasMatch(lower);
+    if (mark == null && take == null && skip == null && !localPhrase) {
+      return null;
+    }
+    final wantsTake = skip == null && mark?.group(2) != 'skipped';
+    final subject = mark == null
+        ? take?.group(1) ?? skip?.group(1) ?? ''
+        : [mark.group(1), mark.group(3)].join(' ').trim();
 
-    final profiles = await _loadAllProfiles(activeProfile);
-    final target = _findMentionedProfile(lower, profiles) ?? activeProfile;
-    if (target == null) return null;
-
+    LocalIntentOutcome clarify() => LocalIntentOutcome(
+      title: 'Which dose?',
+      reply: _tr(
+        lang,
+        en: 'Which medicine and scheduled time today do you mean? Please include both. No dose was changed.',
+        ur: 'آج کس دوا کی کون سی خوراک؟ دوا کا نام اور مقررہ وقت بتائیں۔ کوئی تبدیلی نہیں ہوئی۔',
+        urLatn: 'Aaj kis dawa ki kaunsi dose? Naam aur waqt batayein. Koi tabdeeli nahi hui.',
+        ps: 'نن کوم درمل او کوم وخت؟ نوم او وخت ووایاست. بدلون نه دی شوی.',
+        hi: 'आज किस दवा की कौन सी खुराक? नाम और तय समय बताएं। कोई बदलाव नहीं हुआ।',
+      ),
+      toolName: 'local_dose_clarification',
+      traceSummary: 'No unique pending dose selected',
+      durationMs: sw.elapsedMilliseconds,
+    );
+    final scope = await _scopeCommand(subject, activeProfile);
+    if (scope == null) return clarify();
+    final target = scope.profile;
     final meds = await localDb.getMedications(target.id);
     final logs = await localDb.getDoseLogs(target.id);
     final today = DateTime.now();
     final slots = TrackerAnalytics.buildSlotsForDate(
-      medications: meds,
+      medications: _scheduledOn(meds, today),
       logs: logs,
       date: today,
     );
+    final words = scope.words.replaceAll(RegExp(r'\s+'), ' ');
+    // Do not intercept a health statement such as "I took X and feel sick".
+    final matches = slots.where((slot) => _matchesDose(words, slot)).toList();
+    if (matches.isEmpty && take != null && !words.contains('dose')) return null;
+    if (!scope.named && needsSelfProfile(lower, target)) {
+      return _clarifyProfile(lang, sw);
+    }
     final firstName = target.name.split(' ').first;
     final pending = slots.where((s) => !s.isTaken && !s.isSkipped).toList();
     if (pending.isEmpty) {
@@ -1354,7 +1491,20 @@ class LocalIntentRouter {
       );
     }
 
-    final slot = pending.first;
+    final candidates = matches
+        .where((s) => !s.isTaken && !s.isSkipped)
+        .toList();
+    if (candidates.isEmpty) return clarify();
+    // "Next" can choose the earliest pending time, never break a tie
+    // between two medicines. Otherwise require one unique scheduled slot.
+    if (RegExp(r'\bnext\b').hasMatch(words)) {
+      final earliest = candidates.first.time;
+      candidates.removeWhere((slot) => slot.time != earliest);
+    } else if (matches.length != 1) {
+      return clarify();
+    }
+    if (candidates.length != 1) return clarify();
+    final slot = candidates.single;
     final status = wantsTake ? 'taken' : 'skipped';
     await syncService.logDoseAction(
       medication: slot.medication,
@@ -1370,7 +1520,8 @@ class LocalIntentRouter {
         lang,
         en: 'Marked $firstName\'s ${slot.time} (${slot.periodLabel}) dose of ${slot.medication.brand} ${slot.medication.strength} as $status.',
         ur: '$firstName کی ${slot.time} (${slot.periodLabel}) کی ${slot.medication.brand} ${slot.medication.strength} خوراک کو ${wantsTake ? 'لی گئی' : 'چھوڑی گئی'} درج کر دیا گیا ہے۔',
-        urLatn: '$firstName ki ${slot.time} (${slot.periodLabel}) ki ${slot.medication.brand} ${slot.medication.strength} dose $status mark kar di gayi hai.',
+        urLatn:
+            '$firstName ki ${slot.time} (${slot.periodLabel}) ki ${slot.medication.brand} ${slot.medication.strength} dose $status mark kar di gayi hai.',
         ps: 'د $firstName د ${slot.time} (${slot.periodLabel}) د ${slot.medication.brand} ${slot.medication.strength} خوراک ${wantsTake ? 'اخیستل شوی' : 'پریښودل شوی'} ثبت شو.',
         hi: '$firstName की ${slot.time} (${slot.periodLabel}) की ${slot.medication.brand} ${slot.medication.strength} खुराक ${wantsTake ? 'ली गई' : 'छोड़ी गई'} के रूप में दर्ज कर दी गई है।',
       ),
@@ -1381,62 +1532,96 @@ class LocalIntentRouter {
     );
   }
 
+  bool _matchesDose(String words, ScheduledDoseSlot slot) {
+    var rest = words;
+    final med = slot.medication;
+    for (final label in [med.brand, med.salt]) {
+      if (label.trim().isEmpty) continue;
+      final pattern = _namePattern(label.toLowerCase().trim());
+      if (!pattern.hasMatch(rest)) continue;
+      rest = rest.replaceFirst(pattern, ' ');
+      if (med.strength.trim().isNotEmpty) {
+        rest = rest.replaceFirst(
+          _namePattern(med.strength.toLowerCase().trim()),
+          ' ',
+        );
+      }
+      break;
+    }
+
+    final time = RegExp(r'\b(\d{1,2})(?::([0-5]\d))?\s*(am|pm)?\b')
+        .firstMatch(rest);
+    if (time != null) {
+      var hour = int.parse(time.group(1)!);
+      final suffix = time.group(3);
+      if (suffix != null) {
+        if (hour == 0 || hour > 12) return false;
+        hour = hour % 12 + (suffix == 'pm' ? 12 : 0);
+      } else if (time.group(2) == null) {
+        return false; // A bare number might be a dose quantity.
+      }
+      final hhmm =
+          '${hour.toString().padLeft(2, '0')}:${time.group(2) ?? '00'}';
+      if (slot.time != hhmm) return false;
+      rest = rest.replaceRange(time.start, time.end, ' ');
+    }
+    final period = RegExp(
+      r'\b(morning|afternoon|evening|night|subah|dopahar|raat)\b',
+    ).firstMatch(rest);
+    if (period != null) {
+      final expected = switch (period.group(1)) {
+        'morning' || 'subah' => 'Subah',
+        'afternoon' || 'dopahar' => 'Dopahar',
+        _ => 'Raat',
+      };
+      if (slot.periodLabel != expected) return false;
+      rest = rest.replaceRange(period.start, period.end, ' ');
+    }
+    // An unknown name, date, second time or conflicting qualifier must
+    // remain unmatched. In particular, never drop back to the first dose.
+    return rest
+        .replaceAll(
+          RegExp(
+            r'\b(?:as|at|for|of|the|my|dose|medicine|medication|next|today)\b',
+          ),
+          '',
+        )
+        .trim()
+        .isEmpty;
+  }
+
   LocalIntentOutcome? _matchNavigation(String lower, Stopwatch sw) {
-    final wantsOpen = RegExp(
-      r'\b(open|go\s+to|show|navigate)\b',
-    ).hasMatch(lower);
-    if (!wantsOpen) return null;
-    if (lower.contains('scan') || lower.contains('prescription')) {
-      return LocalIntentOutcome(
-        title: 'Opening Scan',
-        reply: 'Opening Scan Report so you can capture a prescription or lab report.',
-        toolName: 'local_navigation',
-        traceSummary: 'Route → /scan',
-        durationMs: sw.elapsedMilliseconds,
-        navigateToRoute: '/scan',
-      );
-    }
-    if (lower.contains('tracker') || lower.contains('schedule')) {
-      return LocalIntentOutcome(
-        title: 'Opening Medicine Tracker',
-        reply: 'Opening your daily Medicine Tracker.',
-        toolName: 'local_navigation',
-        traceSummary: 'Route → /tracker',
-        durationMs: sw.elapsedMilliseconds,
-        navigateToRoute: '/tracker',
-      );
-    }
-    if (lower.contains('sehat') || lower.contains('vault') || lower.contains('records')) {
-      return LocalIntentOutcome(
-        title: 'Opening Sehat File',
-        reply: 'Opening Sehat File records.',
-        toolName: 'local_navigation',
-        traceSummary: 'Route → /sehat-file',
-        durationMs: sw.elapsedMilliseconds,
-        navigateToRoute: '/sehat-file',
-      );
-    }
-    if (lower.contains('setting')) {
-      return LocalIntentOutcome(
-        title: 'Opening Settings',
-        reply: 'Opening Settings.',
-        toolName: 'local_navigation',
-        traceSummary: 'Route → /settings',
-        durationMs: sw.elapsedMilliseconds,
-        navigateToRoute: '/settings',
-      );
-    }
-    if (lower.contains('home') || lower.contains('dashboard')) {
-      return LocalIntentOutcome(
-        title: 'Opening Home',
-        reply: 'Opening Home dashboard.',
-        toolName: 'local_navigation',
-        traceSummary: 'Route → /home',
-        durationMs: sw.elapsedMilliseconds,
-        navigateToRoute: '/home',
-      );
-    }
-    return null;
+    final name = RegExp(r'^(?:open|go to|show|navigate to) (?:my |the )?(.+)$')
+        .firstMatch(lower)
+        ?.group(1);
+    final screen = switch (name) {
+      'scan' ||
+      'scan report' ||
+      'prescription' ||
+      'parchi' => ('/scan', 'Scan'),
+      'tracker' ||
+      'medicine tracker' ||
+      'schedule' => ('/tracker', 'Medicine Tracker'),
+      'sehat file' ||
+      'vault' ||
+      'records' ||
+      'vitals' => ('/records', 'Sehat File'),
+      'settings' => ('/settings', 'Settings'),
+      'home' || 'dashboard' => ('/home', 'Home'),
+      'profile' || 'family' => ('/profile', 'Profile'),
+      'notifications' || 'reminders' => ('/notifications', 'Notifications'),
+      'assistant' || 'chat' || 'full chat' => ('/assistant', 'Assistant'),
+      _ => null,
+    };
+    if (screen == null) return null;
+    return LocalIntentOutcome(
+      title: 'Opening ${screen.$2}',
+      reply: 'Opening ${screen.$2}.',
+      toolName: 'local_navigation',
+      traceSummary: 'Route → ${screen.$1}',
+      durationMs: sw.elapsedMilliseconds,
+      navigateToRoute: screen.$1,
+    );
   }
 }
 

@@ -284,6 +284,49 @@ void main() {
 
   group('Firebase chat routing', () {
     test(
+      'general chat keeps follow-ups private and ignores record writes',
+      () async {
+        Map<String, dynamic>? sent;
+        final router = AiAgentRouter(
+          localDb: db,
+          syncService: sync,
+          placesService: PlacesService(),
+          chatRequest: (payload) async {
+            sent = payload;
+            return {
+              'reply': 'Which reading do you mean?',
+              'vitalLogged': {'type': 'sugar', 'value': 90, 'unit': 'mg/dL'},
+            };
+          },
+        );
+        final result = await router.sendMessage(
+          message: 'What about the second number?',
+          profile: AiAgentRouter.generalChat,
+          languageCode: 'en',
+          history: List.generate(
+            8,
+            (i) => AssistantMessage(
+              id: '$i',
+              role: i.isEven ? 'user' : 'model',
+              text: 'Turn $i',
+              timestamp: i,
+              isEmergency: i == 7,
+            ),
+          ),
+          isOnline: true,
+        );
+        expect(sent!['profileId'], AiAgentRouter.generalChat.id);
+        expect(sent!.containsKey('fallbackProfileContext'), isFalse);
+        final history = sent!['history'] as List;
+        expect(history.length, 6);
+        expect(history.last['text'], 'Turn 7');
+        expect(result.vitalLogged, isNull);
+        expect(result.pendingMemoryConsent, isNull);
+        expect(result.text, 'Which reading do you mean?');
+      },
+    );
+
+    test(
       'a public lookup sends no profile or history and returns safe sources',
       () async {
         Map<String, dynamic>? sent;

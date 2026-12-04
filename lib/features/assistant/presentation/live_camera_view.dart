@@ -24,6 +24,7 @@ class LiveCameraViewState extends State<LiveCameraView> {
   Future<void>? _capture;
   bool _closed = false;
   bool _switching = false;
+  int _failedFrames = 0;
 
   @override
   void initState() {
@@ -41,17 +42,18 @@ class LiveCameraViewState extends State<LiveCameraView> {
       }
       await _initControllerFor(_lens);
       if (_closed) return;
-      if (widget.onFrame != null) {
-        _sendFrame();
-        _timer?.cancel();
-        _timer = Timer.periodic(
-          const Duration(seconds: 1),
-          (_) => _sendFrame(),
-        );
-      }
+      _startFrames();
     } catch (_) {
       if (!_closed) widget.onFailure();
     }
+  }
+
+  void _startFrames() {
+    if (_closed || widget.onFrame == null) return;
+    _timer?.cancel();
+    _failedFrames = 0;
+    unawaited(_sendFrame());
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _sendFrame());
   }
 
   Future<void> _initControllerFor(CameraLensDirection direction) async {
@@ -67,7 +69,7 @@ class LiveCameraViewState extends State<LiveCameraView> {
     );
     final controller = CameraController(
       chosen,
-      ResolutionPreset.medium,
+      ResolutionPreset.high,
       enableAudio: false,
     );
     _camera = controller;
@@ -84,19 +86,22 @@ class LiveCameraViewState extends State<LiveCameraView> {
   Future<void> switchCamera() async {
     if (_closed || _switching || _cameras.length < 2) return;
     _switching = true;
+    _timer?.cancel();
     _lens = _lens == CameraLensDirection.back
         ? CameraLensDirection.front
         : CameraLensDirection.back;
     try {
       await _setup;
-      await _capture;
+      await _capture?.catchError((_) {});
       if (_closed) return;
       await (_setup = _initControllerFor(_lens));
     } catch (_) {
       if (!_closed) widget.onFailure();
+      return;
     } finally {
       _switching = false;
     }
+    _startFrames();
   }
 
   Future<void> _withPhoto(Future<void> Function(XFile file) use) async {
@@ -128,10 +133,16 @@ class LiveCameraViewState extends State<LiveCameraView> {
     try {
       await _withPhoto((file) async {
         final bytes = await file.readAsBytes();
-        if (!_closed) await widget.onFrame!(bytes);
+        if (_closed || _switching) return;
+        await widget.onFrame?.call(bytes);
+        _failedFrames = 0;
       });
     } catch (_) {
-      if (!_closed) widget.onFailure();
+      // One dropped camera capture shouldn't end a live view.
+      if (!_closed && !_switching && ++_failedFrames >= 2) {
+        _timer?.cancel();
+        widget.onFailure();
+      }
     }
   }
 

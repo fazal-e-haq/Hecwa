@@ -46,7 +46,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 
   String? requestedPath;
   final router = GoRouter(
-    initialLocation: '/onboarding',
+    initialLocation: ref.read(onboardingFinishedThisLaunchProvider)
+        ? '/splash'
+        : '/onboarding',
     refreshListenable: refresh,
     redirect: (context, state) {
       final auth = ref.read(authStateProvider);

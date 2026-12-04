@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hecwa/core/database/local_db_repository.dart';
@@ -282,7 +283,7 @@ void main() {
     'Bespoke Hecwa AI Emblem & Long-Press In-Screen Quick Command Overlay',
     () {
       testWidgets(
-        'HecwaAiFab renders unique HecwaAiMark and long-pressing opens in-screen overlay & executes commands live',
+        'HecwaAiFab renders the AI doctor SVG and long-pressing opens in-screen overlay & executes commands live',
         (tester) async {
           SharedPreferences.setMockInitialValues({'hecwa_lang': 'en'});
           final prefs = await SharedPreferences.getInstance();
@@ -382,11 +383,11 @@ void main() {
           );
           await tester.pumpAndSettle();
 
-          // 1. Unique HecwaAiMark is rendered inside HecwaAiFab (NOT generic sparkles)
+          // 1. The bundled AI doctor SVG is rendered inside the assistant button.
           final fabFinder = find.byType(HecwaAiFab);
           expect(fabFinder, findsOneWidget);
           expect(
-            find.descendant(of: fabFinder, matching: find.byType(HecwaAiMark)),
+            find.descendant(of: fabFinder, matching: find.byType(SvgPicture)),
             findsOneWidget,
           );
           expect(
@@ -417,17 +418,12 @@ void main() {
           );
           expect(find.text('Dark Mode Enabled'), findsOneWidget);
 
-          // 4. Execute live command #2: Log BP 128/82 -> persisted live
+          // BP requests must never create a new reading.
           await tester.enterText(find.byType(TextField), 'log bp 128/82');
           await tester.testTextInput.receiveAction(TextInputAction.send);
           await tester.pumpAndSettle();
-          expect(find.text('Logged BP 128/82 mmHg'), findsOneWidget);
-          expect(
-            db.vitals.any(
-              (v) => v.type == 'bp' && v.value == 128 && v.secondaryValue == 82,
-            ),
-            isTrue,
-          );
+          expect(find.text('Blood pressure'), findsOneWidget);
+          expect(db.vitals.any((v) => v.type == 'bp' && v.value == 128), isFalse);
 
           // 5. Execute live command #3: Mark next dose taken -> persisted live
           await tester.enterText(

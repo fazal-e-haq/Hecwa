@@ -8,7 +8,7 @@ import '../../../core/ai/cloud_agent_service.dart';
 import '../../../core/ai/scan_analysis_models.dart';
 import '../../../core/models/diet_guide_models.dart';
 import '../../../core/responsive/responsive_layout.dart';
-import '../../../core/services/voice_service.dart';
+import 'report_feedback.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/theme/hecwa_colors.dart';
 import '../../../core/widgets/app_widgets.dart';
@@ -83,11 +83,12 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
     final l10n = ref.watch(l10nProvider);
     final activeProfile = ref.watch(activeProfileProvider);
     final dietGuide = DietGuide.fromMap(activeProfile?.dietGuide);
-    final voiceState = ref.watch(voiceServiceProvider);
     final colors = context.colors;
     final tokens = context.hecwaColors;
 
-    if (result == null) {
+    if (result == null ||
+        (widget.overrideResult == null &&
+            activeProfile?.id != result.profileId)) {
       return HecwaResponsiveLayout(
         title: 'Scan Result',
         showNavigation: false,
@@ -107,62 +108,170 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
       );
     }
 
-    final voiceId = 'scan_summary_${result.scanId}';
-    final isSpeaking =
-        voiceState.activeId == voiceId &&
-        voiceState.status == VoiceStatus.playing;
-    final isLoadingSpeech =
-        voiceState.activeId == voiceId &&
-        voiceState.status == VoiceStatus.loading;
+    final status = ReportStatus.of(result);
+    final isLabReport =
+        result.labTests.isNotEmpty ||
+        result.documentType.toLowerCase().contains('lab');
+    final hasPreview =
+        result.imageBytes != null || result.imageAssetPath != null;
 
     Widget buildDocumentPane() {
-      return AppCard(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(18),
-              child: Container(
-                constraints: const BoxConstraints(maxHeight: 400),
-                width: double.infinity,
-                color: tokens.canvas,
-                child: InteractiveViewer(
-                  minScale: 1.0,
-                  maxScale: 3.5,
-                  child: result.imageBytes != null
-                      ? Image.memory(
-                          result.imageBytes!,
-                          fit: BoxFit.contain,
-                          cacheWidth: 1080,
-                        )
-                      : result.imageAssetPath != null
-                      ? Image.asset(
-                          result.imageAssetPath!,
-                          fit: BoxFit.contain,
-                          cacheWidth: 1080,
-                        )
-                      : const Padding(
-                          padding: EdgeInsets.all(36),
-                          child: Icon(LucideIcons.fileText, size: 48),
-                        ),
-                ),
+      final content = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(18),
+            child: Container(
+              constraints: const BoxConstraints(maxHeight: 400),
+              width: double.infinity,
+              color: tokens.canvas,
+              child: InteractiveViewer(
+                minScale: 1.0,
+                maxScale: 3.5,
+                child: result.imageBytes != null
+                    ? Image.memory(
+                        result.imageBytes!,
+                        fit: BoxFit.contain,
+                        cacheWidth: 1080,
+                      )
+                    : result.imageAssetPath != null
+                    ? Image.asset(
+                        result.imageAssetPath!,
+                        fit: BoxFit.contain,
+                        cacheWidth: 1080,
+                      )
+                    : const Padding(
+                        padding: EdgeInsets.all(36),
+                        child: Icon(LucideIcons.fileText, size: 48),
+                      ),
               ),
             ),
-            const SizedBox(height: 12),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: AppText(
-                '${result.clinicOrLabName.isNotEmpty ? result.clinicOrLabName : 'Scanned Document'} · ${result.patientNameOnDoc}',
+          ),
+          const SizedBox(height: 12),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: AppText(
+              '${result.clinicOrLabName.isNotEmpty ? result.clinicOrLabName : 'Scanned Document'} · ${result.patientNameOnDoc}',
+              variant: AppTextVariant.bodyMedium,
+            ),
+          ),
+        ],
+      );
+      return isLabReport
+          ? content
+          : AppCard(padding: const EdgeInsets.all(14), child: content);
+    }
+
+    Widget buildPlainLabPane() {
+      final summary = reportSummary(result);
+      final flagged = result.labTests
+          .where((lab) => ReportStatus.lab(lab) != ReportStatus.clear)
+          .toList();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SemanticTag(
+                label: status.label,
+                tone: status.tone,
+                icon: status.icon,
+              ),
+              ReportListenChip(report: result),
+            ],
+          ),
+          const SizedBox(height: 20),
+          const AppText('Lab report', variant: AppTextVariant.titleLarge),
+          if (result.clinicOrLabName.isNotEmpty)
+            AppText(result.clinicOrLabName, variant: AppTextVariant.bodySmall),
+          const SizedBox(height: 22),
+          const AppText(
+            '01  What this report says',
+            variant: AppTextVariant.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          AppText(
+            summary.isEmpty ? 'No summary was saved for this report.' : summary,
+            variant: AppTextVariant.bodyLarge,
+          ),
+          const SizedBox(height: 22),
+          const AppDivider(),
+          const SizedBox(height: 20),
+          const AppText(
+            '02  Results, one by one',
+            variant: AppTextVariant.titleMedium,
+          ),
+          const SizedBox(height: 12),
+          if (result.labTests.isEmpty)
+            const AppText(
+              'No readable test values were extracted. Check the original report image.',
+              variant: AppTextVariant.bodyMedium,
+            ),
+          for (final lab in result.labTests) ...[
+            AppText(lab.testName, variant: AppTextVariant.titleSmall),
+            const SizedBox(height: 4),
+            AppText(
+              '${lab.patientValue}  ·  Reference: ${lab.referenceRange}  ·  ${lab.status}',
+              variant: AppTextVariant.bodyMedium,
+              color: ReportStatus.lab(lab) == ReportStatus.clear
+                  ? tokens.textSecondary
+                  : tokens.cautionForeground,
+            ),
+            if (lab.explanationLocalized.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              AppText(
+                lab.explanationLocalized,
                 variant: AppTextVariant.bodyMedium,
               ),
+            ],
+            const SizedBox(height: 16),
+          ],
+          const AppDivider(),
+          const SizedBox(height: 20),
+          const AppText(
+            '03  What to review next',
+            variant: AppTextVariant.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          AppText(
+            result.safety.summary.trim().isNotEmpty
+                ? result.safety.summary
+                : flagged.isEmpty
+                ? 'No result was flagged in the extracted values.'
+                : 'Review the flagged results with your clinician.',
+            variant: AppTextVariant.bodyLarge,
+          ),
+          for (final issue in result.safety.issues) ...[
+            const SizedBox(height: 8),
+            AppText(
+              '• ${issue.title}: ${issue.detail}',
+              variant: AppTextVariant.bodyMedium,
             ),
           ],
-        ),
+          if (!dietGuide.isEmpty) ...[
+            const SizedBox(height: 26),
+            AppText(
+              l10n.t('food_recommendations'),
+              variant: AppTextVariant.titleLarge,
+            ),
+            const SizedBox(height: 12),
+            FoodRecommendationStackDeck(
+              items: dietGuide.allItems,
+              l10n: l10n,
+              profile: activeProfile,
+              basedOnSummary: dietGuide.basedOnSummary,
+              disclaimer: dietGuide.disclaimer,
+            ),
+          ],
+        ],
       );
     }
 
     Widget buildAnalysisPane() {
+      if (isLabReport) return buildPlainLabPane();
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -173,89 +282,34 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
                     children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const AppText(
-                              'Plain-Language Explanation',
-                              variant: AppTextVariant.titleLarge,
-                            ),
-                            AppText(
-                              'Language: ${result.language.toUpperCase()}',
-                              variant: AppTextVariant.labelSmall,
-                            ),
-                          ],
-                        ),
+                      SemanticTag(
+                        label: status.label,
+                        tone: status.tone,
+                        icon: status.icon,
                       ),
-                      Tooltip(
-                        message: isSpeaking ? 'Stop' : 'Listen',
-                        child: Semantics(
-                          button: true,
-                          label: isSpeaking ? 'Stop audio' : 'Listen',
-                          child: BouncyTap(
-                            scale: 0.94,
-                            onTap: isLoadingSpeech
-                                ? null
-                                : () => ref
-                                      .read(voiceServiceProvider.notifier)
-                                      .toggleSpeak(
-                                        id: voiceId,
-                                        text: result.summaryLocalized.isNotEmpty
-                                            ? result.summaryLocalized
-                                            : result.summaryEn,
-                                        languageCode: result.language,
-                                      ),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
-                              ),
-                              decoration: BoxDecoration(
-                                color: colors.primary,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (isLoadingSpeech)
-                                    const SizedBox(
-                                      width: 16,
-                                      height: 16,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: Colors.white,
-                                      ),
-                                    )
-                                  else
-                                    Icon(
-                                      isSpeaking
-                                          ? LucideIcons.square
-                                          : LucideIcons.volume2,
-                                      color: Colors.white,
-                                      size: 16,
-                                    ),
-                                  const SizedBox(width: 7),
-                                  AppText(
-                                    isSpeaking ? 'Stop' : 'Listen',
-                                    variant: AppTextVariant.labelMedium,
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
+                      ReportListenChip(report: result),
                     ],
                   ),
+                  const SizedBox(height: 12),
+                  const AppText(
+                    'Plain-Language Explanation',
+                    variant: AppTextVariant.titleLarge,
+                  ),
+                  if (!hasPreview && result.clinicOrLabName.isNotEmpty)
+                    AppText(
+                      result.clinicOrLabName,
+                      variant: AppTextVariant.bodySmall,
+                    ),
                   const SizedBox(height: 14),
                   AppText(
-                    result.summaryLocalized,
+                    reportSummary(result).isEmpty
+                        ? 'No summary saved.'
+                        : reportSummary(result),
                     variant: AppTextVariant.bodyLarge,
                   ),
                   if (result.totalPotentialSavingsPkr > 0) ...[
@@ -359,11 +413,13 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
             const SizedBox(height: 16),
           ],
 
-          // 3. Clean Safety Audit Surface (single flat tinted layer, zero nested boxes)
-          FadeSlideIn(
-            delay: const Duration(milliseconds: 90),
-            child: _CleanSafetySurface(safety: result.safety),
-          ),
+          if (result.safety.issues.isNotEmpty ||
+              result.safety.overallLevel == 'danger' ||
+              (result.medicines.isNotEmpty && status == ReportStatus.clear))
+            FadeSlideIn(
+              delay: const Duration(milliseconds: 90),
+              child: _CleanSafetySurface(safety: result.safety),
+            ),
 
           const SizedBox(height: 22),
 
@@ -497,11 +553,7 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
             ),
             const SizedBox(height: 12),
             ...result.labTests.map((lab) {
-              final tone = lab.status.toLowerCase().contains('high')
-                  ? ClinicalTone.danger
-                  : lab.status.toLowerCase().contains('border')
-                  ? ClinicalTone.caution
-                  : ClinicalTone.safe;
+              final tone = ReportStatus.lab(lab).tone;
               return Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: AppCard(
@@ -670,13 +722,14 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
               ],
             ),
           ),
-
         ],
       );
     }
 
     return HecwaResponsiveLayout(
       title: 'Scan Analysis',
+      showBackButton: true,
+      onBack: () => context.canPop() ? context.pop() : context.go('/scan'),
       showNavigation: false,
       padding: EdgeInsets.zero,
       bottomBar: result.draftSchedule.isEmpty
@@ -687,43 +740,51 @@ class _ScanResultScreenState extends ConsumerState<ScanResultScreen> {
                   'Review & Confirm Schedule (${result.draftSchedule.length})',
               expand: true,
             ),
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          if (constraints.maxWidth >= 900) {
-            return Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    flex: 4,
-                    child: SingleChildScrollView(child: buildDocumentPane()),
-                  ),
-                  const SizedBox(width: 24),
-                  Expanded(
-                    flex: 6,
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.only(bottom: 36),
-                      child: buildAnalysisPane(),
+      body: ColoredBox(
+        color: status.background(tokens),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            if (hasPreview && constraints.maxWidth >= 900) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 22,
+                  vertical: 12,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      flex: 4,
+                      child: SingleChildScrollView(child: buildDocumentPane()),
                     ),
-                  ),
+                    const SizedBox(width: 24),
+                    Expanded(
+                      flex: 6,
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.only(bottom: 36),
+                        child: buildAnalysisPane(),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }
+
+            return SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 36),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  buildAnalysisPane(),
+                  if (hasPreview) ...[
+                    const SizedBox(height: 16),
+                    buildDocumentPane(),
+                  ],
                 ],
               ),
             );
-          }
-
-          return SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(22, 8, 22, 36),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                buildDocumentPane(),
-                const SizedBox(height: 16),
-                buildAnalysisPane(),
-              ],
-            ),
-          );
-        },
+          },
+        ),
       ),
     );
   }
@@ -737,8 +798,12 @@ class _CleanSafetySurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.hecwaColors;
-    final isDanger = safety.overallLevel == 'danger';
-    final isCaution = safety.overallLevel == 'caution';
+    final isDanger =
+        safety.overallLevel == 'danger' ||
+        safety.issues.any((issue) => issue.severity == 'danger');
+    final isCaution =
+        !isDanger &&
+        (safety.overallLevel != 'safe' || safety.issues.isNotEmpty);
     final fg = isDanger
         ? tokens.dangerForeground
         : isCaution

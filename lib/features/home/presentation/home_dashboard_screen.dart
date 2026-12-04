@@ -237,14 +237,7 @@ class _QuickActions extends StatelessWidget {
       children: [
         _Action(
           icon: LucideIcons.flaskConical,
-          label: l10n.t('lab_report'),
-          foreground: tokens.safeForeground,
-          background: tokens.safeBackground,
-          onTap: () => context.push('/scan'),
-        ),
-        _Action(
-          icon: LucideIcons.activity,
-          label: l10n.t('log_vitals'),
+          label: 'Lab history',
           foreground: colors.primary,
           background: tokens.primarySoftTint,
           onTap: () => context.go('/records'),
@@ -341,6 +334,7 @@ class _DoseSection extends StatelessWidget {
       logs: logs,
       date: DateTime.now(),
     );
+    final complete = slots.where((slot) => slot.isTaken).length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -366,13 +360,27 @@ class _DoseSection extends StatelessWidget {
         const SizedBox(height: 10),
         if (profile == null || slots.isEmpty)
           AppCard(child: AppText(l10n.t('no_doses_today')))
-        else
+        else ...[
+          LinearProgressIndicator(
+            value: complete / slots.length,
+            minHeight: 3,
+            borderRadius: BorderRadius.circular(4),
+            color: context.colors.primary,
+            backgroundColor: context.hecwaColors.primarySoftTint,
+          ),
+          const SizedBox(height: 6),
+          AppText(
+            '$complete/${slots.length} ${l10n.t('doses_complete')}',
+            variant: AppTextVariant.labelSmall,
+          ),
+          const SizedBox(height: 12),
           _DoseStack(
             slots: slots,
             l10n: l10n,
             expanded: expanded,
             onToggle: onToggle,
           ),
+        ],
       ],
     );
   }
@@ -394,8 +402,7 @@ class _DoseStack extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.hecwaColors;
     final layers = (slots.length - 1).clamp(0, 2);
-    final complete = slots.where((slot) => slot.isTaken).length;
-    Widget card(ScheduledDoseSlot slot, {bool first = false}) => AppCard(
+    Widget card(ScheduledDoseSlot slot) => AppCard(
       key: ValueKey(slot.logId),
       radius: 19,
       padding: const EdgeInsets.all(14),
@@ -454,21 +461,6 @@ class _DoseStack extends StatelessWidget {
               ),
             ],
           ),
-          if (first) ...[
-            const SizedBox(height: 12),
-            LinearProgressIndicator(
-              value: complete / slots.length,
-              minHeight: 3,
-              borderRadius: BorderRadius.circular(4),
-              color: context.colors.primary,
-              backgroundColor: tokens.primarySoftTint,
-            ),
-            const SizedBox(height: 6),
-            AppText(
-              '$complete/${slots.length} ${l10n.t('doses_complete')}',
-              variant: AppTextVariant.labelSmall,
-            ),
-          ],
         ],
       ),
     );
@@ -485,7 +477,7 @@ class _DoseStack extends StatelessWidget {
             ? Duration.zero
             : const Duration(milliseconds: 340),
         curve: Curves.easeInOutCubic,
-        child: card(slots.first, first: true),
+        child: card(slots.first),
         builder: (context, t, front) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

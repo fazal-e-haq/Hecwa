@@ -252,10 +252,18 @@ void main() {
         await tester.pumpAndSettle();
         expect(container1.read(onboardingFinishedThisLaunchProvider), isTrue);
 
+        final returningContainer = ProviderContainer(
+          overrides: [sharedPrefsProvider.overrideWithValue(prefs)],
+        );
+        addTearDown(returningContainer.dispose);
+        expect(returningContainer.read(onboardingFinishedThisLaunchProvider), isTrue);
+
         // 2. Verify Skip also plays the dissolve animation before finishing
         await tester.pumpWidget(const SizedBox.shrink());
+        SharedPreferences.setMockInitialValues({});
+        final freshPrefs = await SharedPreferences.getInstance();
         final container2 = ProviderContainer(
-          overrides: [sharedPrefsProvider.overrideWithValue(prefs)],
+          overrides: [sharedPrefsProvider.overrideWithValue(freshPrefs)],
         );
         addTearDown(container2.dispose);
 

@@ -51,9 +51,10 @@ bool _hasConnection(List<ConnectivityResult> results) {
   return results.any((r) => r != ConnectivityResult.none);
 }
 
-/// Resets with the root ProviderScope on each fresh app launch.
+/// Persisted locally so onboarding is shown only until the first skip or finish.
+const onboardingCompleteKey = 'hecwa_onboarding_complete';
 final onboardingFinishedThisLaunchProvider = StateProvider<bool>(
-  (ref) => false,
+  (ref) => ref.read(sharedPrefsProvider).getBool(onboardingCompleteKey) ?? false,
 );
 
 /// Global UI preferences. The product UI is English-only; each family profile

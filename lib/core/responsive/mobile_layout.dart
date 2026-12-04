@@ -99,10 +99,7 @@ class MobileLayout extends StatelessWidget {
     if (bottomBar != null) {
       resolvedBottomBar = SafeArea(
         top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(26, 8, 26, 16),
-          child: bottomBar,
-        ),
+        child: Padding(padding: const EdgeInsets.all(16), child: bottomBar),
       );
     } else if (showBottomBar && items.isNotEmpty) {
       resolvedBottomBar = HecwaBottomBar(

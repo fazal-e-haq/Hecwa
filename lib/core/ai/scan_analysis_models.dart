@@ -159,16 +159,16 @@ class ExtractedMedicineItem {
       salt: (map['salt'] ?? '').toString(),
       strength: (map['strength'] ?? '').toString(),
       form: (map['form'] ?? 'Tablet').toString(),
-      doseCode: (map['doseCode'] ?? 'OD').toString(),
+      doseCode: (map['doseCode'] ?? '').toString(),
       doseExplanationLocalized: (map['doseExplanationLocalized'] ?? '')
           .toString(),
-      foodTiming: (map['foodTiming'] ?? 'after_food').toString(),
+      foodTiming: (map['foodTiming'] ?? '').toString(),
       durationDays: (map['durationDays'] is num)
           ? (map['durationDays'] as num).toInt()
-          : 7,
+          : 0,
       confidence: (map['confidence'] is num)
           ? (map['confidence'] as num).toDouble()
-          : 0.9,
+          : 0.0,
       purposeLocalized: (map['purposeLocalized'] ?? '').toString(),
       sideEffectsLocalized: (map['sideEffectsLocalized'] ?? '').toString(),
       dietTipLocalized: (map['dietTipLocalized'] ?? '').toString(),
@@ -235,7 +235,7 @@ class ExtractedLabTestItem {
           : null,
       unit: (map['unit'] ?? '').toString(),
       referenceRange: (map['referenceRange'] ?? '').toString(),
-      status: (map['status'] ?? 'Normal').toString(),
+      status: (map['status'] ?? 'Unclear').toString(),
       explanationLocalized: (map['explanationLocalized'] ?? '').toString(),
     );
   }
@@ -346,7 +346,7 @@ class SafetyAuditSummary {
 
   factory SafetyAuditSummary.fromMap(Map<String, dynamic> map) {
     return SafetyAuditSummary(
-      overallLevel: (map['overallLevel'] ?? 'safe').toString(),
+      overallLevel: (map['overallLevel'] ?? 'unknown').toString(),
       summary: (map['summary'] ?? '').toString(),
       issues: _mapList(map['issues']).map(SafetyFlagItem.fromMap).toList(),
     );
@@ -522,8 +522,8 @@ class DocumentAnalysisResult {
       documentType: record.type,
       clinicOrLabName: (extracted['clinicOrLabName'] ?? '').toString(),
       patientNameOnDoc: (extracted['patientNameOnDoc'] ?? '').toString(),
-      language: language,
-      modelUsed: 'gemini-3.8-flash',
+      language: (extracted['language'] ?? language).toString(),
+      modelUsed: (extracted['modelUsed'] ?? '').toString(),
       summaryLocalized: record.summaryLocalized,
       summaryEn: record.summaryEn,
       medicines: _mapList(extracted['medicines'])
@@ -551,7 +551,7 @@ class DocumentAnalysisResult {
   }
 }
 
-/// Structured reading parsed from a glucometer or BP monitor screen photo.
+/// Structured reading parsed from a glucose meter or lab report image.
 class MeterReadingExtraction {
   const MeterReadingExtraction({
     required this.type, // 'sugar' | 'bp' | 'hba1c' | 'cholesterol'

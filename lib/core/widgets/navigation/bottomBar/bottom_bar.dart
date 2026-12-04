@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../features/assistant/presentation/hecwa_quick_command_overlay.dart';
@@ -110,8 +111,7 @@ class HecwaBottomBar extends StatelessWidget {
 /// - **Tap**: Records its screen position and expands into the full Hecwa AI
 ///   Assistant screen (de-expanding back into this circle on close).
 /// - **Long press**: Opens the in-screen Quick Command Overlay.
-/// - **Custom AI icon**: Drop your icon at [customIconAsset] (`assets/icons/ai_icon.png`)
-///   or pass [iconAsset]; automatically falls back to [HecwaAiMark] until provided.
+/// - **Custom AI icon**: Uses a bundled AI doctor SVG; [iconAsset] can override it.
 class HecwaAiFab extends StatefulWidget {
   const HecwaAiFab({
     super.key,
@@ -123,8 +123,7 @@ class HecwaAiFab extends StatefulWidget {
     this.size = 58,
   });
 
-  /// Drop-in path for your custom AI button icon.
-  static const String customIconAsset = 'assets/icons/ai_icon.png';
+  static const String customIconAsset = 'assets/icons/ai_doctor.svg';
 
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
@@ -219,15 +218,23 @@ class _HecwaAiFabState extends State<HecwaAiFab> {
                 ],
               ),
               child: Center(
-                child: Image.asset(
-                  widget.iconAsset ?? HecwaAiFab.customIconAsset,
-                  width: iconSize,
-                  height: iconSize,
-                  cacheWidth: cachePx,
-                  fit: BoxFit.contain,
-                  gaplessPlayback: true,
-                  errorBuilder: (_, _, _) => fallbackMark,
-                ),
+                child: (widget.iconAsset ?? HecwaAiFab.customIconAsset)
+                        .endsWith('.svg')
+                    ? SvgPicture.asset(
+                        widget.iconAsset ?? HecwaAiFab.customIconAsset,
+                        width: iconSize,
+                        height: iconSize,
+                        fit: BoxFit.contain,
+                      )
+                    : Image.asset(
+                        widget.iconAsset!,
+                        width: iconSize,
+                        height: iconSize,
+                        cacheWidth: cachePx,
+                        fit: BoxFit.contain,
+                        gaplessPlayback: true,
+                        errorBuilder: (_, _, _) => fallbackMark,
+                      ),
               ),
             ),
           ),

@@ -9,17 +9,17 @@ import 'package:material_ui/material_ui.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import '../../../core/ai/ai_agent_router.dart';
+import '../../../core/ai/assistant_models.dart';
 import '../../../core/ai/cloud_agent_service.dart';
 import '../../../core/ai/local_intent_router.dart';
-import '../../../core/database/local_db_repository.dart';
-import '../../../core/localization/hecwa_l10n.dart';
 import '../../../core/models/hecwa_models.dart';
-import '../../../core/services/tracker_and_vital_analytics.dart';
+import '../../../core/services/voice_service.dart' show speechLocale;
 import '../../../core/state/app_providers.dart';
 import '../../../core/theme/hecwa_colors.dart';
-import '../../../core/utils/hecwa_id.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/hecwa_ai_orb.dart';
+import '../../tracker/presentation/assistant_tracker_flow.dart';
+import 'assistant_screen.dart';
 
 /// Structured outcome from executing a quick voice or text command.
 @immutable
@@ -29,16 +29,18 @@ class HecwaCommandResult {
     required this.detail,
     this.executedAction = true,
     this.navigateToRoute,
+    this.chatPrompt,
   });
 
   final String title;
   final String detail;
   final bool executedAction;
   final String? navigateToRoute;
+  final String? chatPrompt;
 }
 
 /// Real command executor powering the long-press in-screen Hecwa AI overlay.
-/// Executes live in-app actions (theme, language, Bara Text, dose logging,
+/// Executes live in-app actions (theme, language, dose logging,
 /// vitals, profile switch, diet refresh, navigation) or falls back to Hecwa AI.
 class HecwaCommandExecutor {
   HecwaCommandExecutor._();
@@ -61,19 +63,31 @@ class HecwaCommandExecutor {
     required bool currentlyDark,
   }) async {
     final text = rawCommand.trim();
-    final lower = text.toLowerCase();
+    final lower = text
+        .toLowerCase()
+        .replaceFirst(RegExp(r'^please\s+'), '')
+        .replaceFirst(RegExp(r'[.!]+$'), '')
+        .trim();
 
     if (text.isEmpty) {
       return const HecwaCommandResult(
         title: 'Say or type a command',
-        detail:
-            'Try "dark mode", "how many people", "Ammi food update", or "mark dose taken".',
+        detail: 'Try "dark mode", "how many people", "Ammi food update", or "mark dose taken".',
         executedAction: false,
       );
     }
 
-    // 0. Unified Tier-1 Local Intent & Vault Router (Theme, Family Count,
-    //    Schedules, Food Updates, Profile Switch, AI Language, Doses, Vitals)
+    // Use the full conversation for emergency cards, sources and tracker
+    // review. A navigation keyword inside these requests is never a command.
+    if (EmergencyRedFlagGate.isEmergency(text) ||
+        isExplicitAssistantLookup(text) ||
+        AssistantTrackerFlow.requestFor(text) != null) {
+      return HecwaCommandResult(
+        title: 'Opening Hecwa AI',
+        detail: '',
+        chatPrompt: text,
+      );
+    }
     final activeProfileForLocal = await _resolveActiveProfile(ref);
     final aiLangCode = ref.read(assistantLanguageProvider).code;
     final localOutcome = await ref
@@ -92,9 +106,13 @@ class HecwaCommandExecutor {
               ref.read(assistantLanguageOverrideProvider.notifier).state = lang,
           onSelectProfile: (id) =>
               ref.read(activeProfileIdProvider.notifier).state = id,
-          allowNavigation: false,
         );
     if (localOutcome != null) {
+      if (localOutcome.mutatedProfiles) {
+        ref.invalidate(familyProfilesProvider);
+        ref.invalidate(activeProfileHealthMemoriesProvider);
+        ref.invalidate(unsyncedCountProvider);
+      }
       if (localOutcome.mutatedVitals) {
         ref.invalidate(activeProfileVitalsProvider);
         ref.invalidate(unsyncedCountProvider);
@@ -106,270 +124,44 @@ class HecwaCommandExecutor {
       }
       return HecwaCommandResult(
         title: localOutcome.title,
+        executedAction: !localOutcome.toolName.endsWith('_clarification'),
         detail: localOutcome.reply,
         navigateToRoute: localOutcome.navigateToRoute,
       );
     }
 
-    // 1. Theme Mode Commands
-    if (lower.contains('dark mode') ||
-        lower.contains('night mode') ||
-        lower.contains('dark theme')) {
-      await ref
-          .read(appSettingsProvider.notifier)
-          .setThemeMode(ThemeMode.dark);
+    // Record actions use the same router as chat.
+    final canAct = allowsAssistantAction(text);
+    if (canAct &&
+        RegExp(
+          r'^(?:(?:toggle|enable|disable|turn on|turn off) )?(?:bara text|large text|big font|large font)(?: on| off)?$',
+        ).hasMatch(lower)) {
       return const HecwaCommandResult(
-        title: 'Dark Mode Enabled',
-        detail: 'Switched to Hecwa\'s deep emerald dark theme.',
-      );
-    }
-    if (lower.contains('light mode') ||
-        lower.contains('day mode') ||
-        lower.contains('light theme')) {
-      await ref
-          .read(appSettingsProvider.notifier)
-          .setThemeMode(ThemeMode.light);
-      return const HecwaCommandResult(
-        title: 'Light Mode Enabled',
-        detail: 'Switched to Hecwa\'s clinical light theme.',
-      );
-    }
-    if (lower.contains('toggle theme') || lower.contains('switch theme')) {
-      await ref
-          .read(appSettingsProvider.notifier)
-          .toggleDarkMode(currentlyDark: currentlyDark);
-      return HecwaCommandResult(
-        title: currentlyDark ? 'Light Mode Enabled' : 'Dark Mode Enabled',
-        detail: 'Theme updated right on this screen.',
+        title: 'Text size',
+        detail: 'App-wide text scaling is unavailable.',
+        executedAction: false,
       );
     }
 
-    // 2. Bara Text / Large Font Commands
-    if (lower.contains('bara text') ||
-        lower.contains('large text') ||
-        lower.contains('big font') ||
-        lower.contains('large font')) {
-      final currentBara = ref.read(appSettingsProvider).baraText;
-      final nextVal = lower.contains('off') || lower.contains('disable')
-          ? false
-          : (lower.contains('on') || lower.contains('enable')
-                ? true
-                : !currentBara);
-      await ref.read(appSettingsProvider.notifier).setBaraText(nextVal);
-      return HecwaCommandResult(
-        title: nextVal ? 'Bara Text Enabled' : 'Standard Text Restored',
-        detail: nextVal
-            ? 'Increased typography scale (1.28×) across the app.'
-            : 'Returned to standard typography size.',
-      );
-    }
-
-    // 3. Language Switching Commands
-    final langTarget = _matchLanguage(lower);
-    if (langTarget != null &&
-        (lower.contains('language') ||
-            lower.contains('switch') ||
-            lower.contains('change') ||
-            lower.contains('urdu') ||
-            lower.contains('pashto') ||
-            lower.contains('hindi') ||
-            lower.contains('english')) &&
-        text.split(RegExp(r'\s+')).length <= 5) {
-      await ref.read(appSettingsProvider.notifier).setLanguage(langTarget);
-      return HecwaCommandResult(
-        title: 'Language: ${langTarget.englishName}',
-        detail: 'Switched interface & AI voice to ${langTarget.nativeName}.',
-      );
-    }
-
-    // 4. Live Vital Logging (BP or Sugar)
-    final bpMatch = RegExp(
-      r'(?:bp|blood\s*pressure|فشار|بلڈ\s*پریشر)[^\d]{0,16}(8\d|9\d|1\d{2}|2[0-4]\d)\s*/\s*(4\d|5\d|6\d|7\d|8\d|9\d|1[0-4]\d)',
-      caseSensitive: false,
-      unicode: true,
-    ).firstMatch(text);
-    if (bpMatch != null) {
-      final profile = await _resolveActiveProfile(ref);
-      if (profile == null) {
-        return const HecwaCommandResult(
-          title: 'No Active Profile',
-          detail: 'Add or select a family profile first to log vitals.',
-          executedAction: false,
-        );
-      }
-      final sys = double.tryParse(bpMatch.group(1)!);
-      final dia = double.tryParse(bpMatch.group(2)!);
-      if (sys != null && dia != null) {
-        final now = DateTime.now().millisecondsSinceEpoch;
-        await ref
-            .read(syncServiceProvider)
-            .saveVital(
-              VitalRecord(
-                id: HecwaId.prefixed('vital_cmd'),
-                profileId: profile.id,
-                type: 'bp',
-                value: sys,
-                secondaryValue: dia,
-                unit: 'mmHg',
-                source: 'chat',
-                note: 'Logged via Quick AI Command',
-                takenAt: now,
-                updatedAt: now,
-              ),
-            );
-        ref.invalidate(activeProfileVitalsProvider);
-        ref.invalidate(unsyncedCountProvider);
-        return HecwaCommandResult(
-          title: 'Logged BP ${sys.toInt()}/${dia.toInt()} mmHg',
-          detail: 'Saved to ${profile.name.split(' ').first}\'s Sehat File.',
-        );
-      }
-    }
-
-    if ((lower.contains('log') ||
-            lower.contains('record') ||
-            lower.contains('save') ||
-            lower.startsWith('sugar') ||
-            lower.startsWith('glucose')) &&
-        (lower.contains('sugar') ||
-            lower.contains('glucose') ||
-            lower.contains('شوگر'))) {
-      final numMatch = RegExp(
-        r'\b([5-9]\d|[1-4]\d{2}|5[0-4]\d)\b',
-      ).firstMatch(text);
-      final profile = await _resolveActiveProfile(ref);
-      if (numMatch != null && profile != null) {
-        final val = double.tryParse(numMatch.group(1)!);
-        if (val != null) {
-          final now = DateTime.now().millisecondsSinceEpoch;
-          await ref
-              .read(syncServiceProvider)
-              .saveVital(
-                VitalRecord(
-                  id: HecwaId.prefixed('vital_cmd'),
-                  profileId: profile.id,
-                  type: 'sugar',
-                  value: val,
-                  unit: 'mg/dL',
-                  source: 'chat',
-                  note: 'Logged via Quick AI Command',
-                  takenAt: now,
-                  updatedAt: now,
-                ),
-              );
-          ref.invalidate(activeProfileVitalsProvider);
-          ref.invalidate(unsyncedCountProvider);
-          return HecwaCommandResult(
-            title: 'Logged Sugar ${val.toInt()} mg/dL',
-            detail: 'Saved to ${profile.name.split(' ').first}\'s Sehat File.',
-          );
-        }
-      }
-    }
-
-    // 5. Mark Next Dose Taken / Skipped right from the current screen
-    final wantsTake =
-        lower.contains('taken') ||
-        lower.contains('took') ||
-        lower.contains('mark dose') ||
-        lower.contains('take next') ||
-        lower.contains('dawai le li') ||
-        lower.contains('دوائی لے لی');
-    final wantsSkip =
-        lower.contains('skip dose') ||
-        lower.contains('skip next') ||
-        lower.contains('skipped');
-    if (wantsTake || wantsSkip) {
-      final profile = await _resolveActiveProfile(ref);
-      if (profile == null) {
-        return const HecwaCommandResult(
-          title: 'No Active Profile',
-          detail: 'Select a family profile to log medication doses.',
-          executedAction: false,
-        );
-      }
-      final localDb = ref.read(localDbProvider);
-      final meds = await localDb.getMedications(profile.id);
-      final logs = await localDb.getDoseLogs(profile.id);
-      final today = DateTime.now();
-      final slots = TrackerAnalytics.buildSlotsForDate(
-        medications: meds,
-        logs: logs,
-        date: today,
-      );
-      final pending = slots.where((s) => !s.isTaken && !s.isSkipped).toList();
-      if (pending.isEmpty) {
-        return HecwaCommandResult(
-          title: 'All Doses Complete',
-          detail: slots.isEmpty
-              ? 'No active medicines are scheduled today.'
-              : 'All ${slots.length} scheduled doses today are already logged.',
-        );
-      }
-
-      // Prefer a medicine explicitly named in the command, otherwise pick next pending.
-      final targetSlot = pending.firstWhere(
-        (s) =>
-            lower.contains(s.medication.brand.toLowerCase()) ||
-            lower.contains(s.medication.salt.toLowerCase()),
-        orElse: () => pending.first,
-      );
-      final nextStatus = wantsSkip ? 'skipped' : 'taken';
-      await ref
-          .read(syncServiceProvider)
-          .logDoseAction(
-            medication: targetSlot.medication,
-            date: today,
-            slotTime: targetSlot.time,
-            nextStatus: nextStatus,
-            previousStatus: targetSlot.status,
-          );
-      ref.invalidate(activeProfileDoseLogsProvider);
-      ref.invalidate(activeProfileMedicationsProvider);
-      ref.invalidate(unsyncedCountProvider);
-      return HecwaCommandResult(
-        title: wantsSkip
-            ? 'Skipped ${targetSlot.medication.brand}'
-            : 'Marked ${targetSlot.medication.brand} Taken',
-        detail:
-            '${targetSlot.medication.strength} (${targetSlot.periodLabel}) updated live.',
-      );
-    }
-
-    // 6. Switch Active Family Profile by Name / Relation
-    if (lower.contains('switch to') ||
-        lower.contains('select profile') ||
-        lower.contains('profile ')) {
-      final profiles = await ref.read(familyProfilesProvider.future);
-      for (final p in profiles) {
-        final first = p.name.split(' ').first.toLowerCase();
-        final rel = p.relation.toLowerCase();
-        if (lower.contains(first) ||
-            (rel.isNotEmpty && lower.contains(rel))) {
-          ref.read(activeProfileIdProvider.notifier).state = p.id;
-          return HecwaCommandResult(
-            title: 'Switched to ${p.name}',
-            detail: '${p.relation} · Age ${p.age} is now active.',
-          );
-        }
-      }
-    }
-
-    // 7. Refresh Personalized Food Guide
-    if (lower.contains('update food') ||
-        lower.contains('refresh food') ||
-        lower.contains('refresh diet') ||
-        lower.contains('update diet')) {
-      final profile = await _resolveActiveProfile(ref);
+    if (canAct &&
+        RegExp(r'^(?:refresh|update) (?:my )?(?:food|diet)(?: guide)?$')
+            .hasMatch(lower)) {
+      final profile = activeProfileForLocal;
       if (profile != null) {
+        if (needsSelfProfile(text, profile)) {
+          return const HecwaCommandResult(
+            title: 'Which family member?',
+            detail: 'Select your own profile before refreshing your guide.',
+            executedAction: false,
+          );
+        }
         final isOnline =
             ref.read(connectivityOnlineProvider).valueOrNull ?? true;
-        final lang = ref.read(appSettingsProvider).language.code;
         await ref
             .read(cloudAgentServiceProvider)
             .refreshDietGuide(
               profile: profile,
-              languageCode: lang,
+              languageCode: aiLangCode,
               isOnline: isOnline,
             );
         ref.invalidate(familyProfilesProvider);
@@ -381,37 +173,22 @@ class HecwaCommandExecutor {
       }
     }
 
-    // 8. Direct Screen Navigation Commands
-    final routeMatch = _matchNavigationRoute(lower);
-    if (routeMatch != null) {
-      return HecwaCommandResult(
-        title: 'Opening ${routeMatch.$2}',
-        detail: 'Navigating to ${routeMatch.$2}…',
-        navigateToRoute: routeMatch.$1,
-      );
-    }
-
-    // 9. General Health Query -> Execute through Hecwa AI Router inline!
-    final profile = await _resolveActiveProfile(ref);
-    if (profile == null) {
-      return const HecwaCommandResult(
-        title: 'Hecwa Quick AI',
-        detail: 'Select or add a family profile to ask personalized health questions.',
-        executedAction: false,
-      );
-    }
-
+    final profile = activeProfileForLocal ?? AiAgentRouter.generalChat;
     final isOnline = ref.read(connectivityOnlineProvider).valueOrNull ?? true;
-    final lang = ref.read(appSettingsProvider).language.code;
     final reply = await ref
         .read(aiAgentRouterProvider)
         .sendMessage(
           message: text,
           profile: profile,
-          languageCode: lang,
+          languageCode: aiLangCode,
           history: const [],
           isOnline: isOnline,
         );
+    if (reply.memorySavedNotice != null) {
+      ref.invalidate(familyProfilesProvider);
+      ref.invalidate(activeProfileHealthMemoriesProvider);
+      ref.invalidate(unsyncedCountProvider);
+    }
     if (reply.vitalLogged != null) {
       ref.invalidate(activeProfileVitalsProvider);
       ref.invalidate(unsyncedCountProvider);
@@ -421,53 +198,6 @@ class HecwaCommandExecutor {
       detail: reply.text,
       executedAction: true,
     );
-  }
-
-  static HecwaLanguage? _matchLanguage(String lower) {
-    if (lower.contains('roman urdu')) return HecwaLanguage.romanUrdu;
-    if (lower.contains('urdu') || lower.contains('اردو')) {
-      return HecwaLanguage.urdu;
-    }
-    if (lower.contains('pashto') || lower.contains('پښتو')) {
-      return HecwaLanguage.pashto;
-    }
-    if (lower.contains('hindi') || lower.contains('हिन्दी')) {
-      return HecwaLanguage.hindi;
-    }
-    if (lower.contains('english')) return HecwaLanguage.english;
-    return null;
-  }
-
-  static (String, String)? _matchNavigationRoute(String lower) {
-    if (lower.contains('scan') || lower.contains('parchi')) {
-      return ('/scan', 'Scan');
-    }
-    if (lower.contains('tracker') || lower.contains('schedule')) {
-      return ('/tracker', 'Tracker');
-    }
-    if (lower.contains('settings')) {
-      return ('/settings', 'Settings');
-    }
-    if (lower.contains('profile') || lower.contains('family')) {
-      return ('/profile', 'Profile');
-    }
-    if (lower.contains('record') ||
-        lower.contains('sehat file') ||
-        lower.contains('vitals')) {
-      return ('/records', 'Sehat File');
-    }
-    if (lower.contains('notification') || lower.contains('reminder')) {
-      return ('/notifications', 'Notifications');
-    }
-    if (lower.contains('home') || lower.contains('dashboard')) {
-      return ('/home', 'Home');
-    }
-    if (lower.contains('open assistant') ||
-        lower.contains('full chat') ||
-        lower.contains('open chat')) {
-      return ('/assistant', 'Hecwa Assistant');
-    }
-    return null;
   }
 }
 
@@ -513,10 +243,10 @@ class _HecwaQuickCommandDialog extends ConsumerStatefulWidget {
 class _HecwaQuickCommandDialogState
     extends ConsumerState<_HecwaQuickCommandDialog> {
   final TextEditingController _ctrl = TextEditingController();
-  final SpeechToText _speech = SpeechToText();
+  late final _speech = ref.read(assistantDictationProvider);
 
   HecwaOrbMode _mode = HecwaOrbMode.idle;
-  bool _speechAvailable = false;
+  int _speechRun = 0;
   bool _isListening = false;
   bool _running = false;
   double _soundLevel = 0.0;
@@ -525,93 +255,73 @@ class _HecwaQuickCommandDialogState
   static const _quickChips = [
     ('Dark Mode', 'Toggle dark mode'),
     ('Mark Dose Taken', 'Mark next dose taken'),
-    ('Log BP 125/80', 'Log BP 125/80'),
     ('Open Scan', 'Open scan'),
-    ('Bara Text', 'Toggle bara text'),
+    ('Open Records', 'Open records'),
   ];
 
   @override
   void dispose() {
-    if (_isListening) {
-      _speech.stop();
-    }
+    _speechRun++;
+    if (_isListening) unawaited(_speech.cancel());
     _ctrl.dispose();
     super.dispose();
   }
 
-  String _sttLocale(String code) => switch (code) {
-    'ur' || 'ur-Latn' => 'ur_PK',
-    'ps' => 'ps_AF',
-    'hi' => 'hi_IN',
-    _ => 'en_US',
-  };
-
   Future<void> _toggleMic() async {
     if (_running) return;
-    if (_isListening) {
-      await _speech.stop();
-      if (mounted) {
-        setState(() {
-          _isListening = false;
-          _soundLevel = 0.0;
-          _mode = HecwaOrbMode.idle;
-        });
-      }
-      return;
+    final run = ++_speechRun;
+    bool current() => mounted && run == _speechRun;
+    void done({bool error = false}) {
+      if (!current()) return;
+      if (error) _speechRun++;
+      setState(() {
+        _isListening = false;
+        _soundLevel = 0;
+        _mode = HecwaOrbMode.idle;
+        if (error) {
+          _result = const HecwaCommandResult(
+            title: 'Voice unavailable',
+            detail: 'Try again or type your command.',
+            executedAction: false,
+          );
+        }
+      });
     }
 
+    if (_isListening) {
+      done();
+      await _speech.cancel();
+      return;
+    }
+    final lang = ref.read(assistantLanguageProvider).code;
+    setState(() {
+      _isListening = true;
+      _mode = HecwaOrbMode.listening;
+      _result = null;
+    });
     try {
-      if (!_speechAvailable) {
-        _speechAvailable = await _speech.initialize(
-          onStatus: (status) {
-            if ((status == 'done' || status == 'notListening') && mounted) {
-              setState(() {
-                _isListening = false;
-                _soundLevel = 0.0;
-                if (!_running) _mode = HecwaOrbMode.idle;
-              });
-            }
-          },
-          onError: (_) {
-            if (mounted) {
-              setState(() {
-                _isListening = false;
-                _soundLevel = 0.0;
-                _mode = HecwaOrbMode.idle;
-              });
-            }
-          },
-        );
-      }
-
-      if (!_speechAvailable) {
-        if (mounted) {
-          setState(() {
-            _result = const HecwaCommandResult(
-              title: 'Voice Unavailable',
-              detail:
-                  'Type a command below or tap any quick action chip to execute.',
-              executedAction: false,
-            );
-          });
-        }
+      final available = await _speech.initialize(
+        options: [SpeechToText.androidNoBluetooth],
+      );
+      if (!current()) return;
+      if (!available) {
+        done(error: true);
         return;
       }
-
-      final lang = ref.read(appSettingsProvider).language.code;
-      setState(() {
-        _isListening = true;
-        _mode = HecwaOrbMode.listening;
-        _result = null;
-      });
+      // The shared recognizer only initializes once. Attach fresh callbacks
+      // when returning from chat or a previous dictation session.
+      _speech.statusListener = (status) {
+        if (status == 'done' || status == 'notListening') done();
+      };
+      _speech.errorListener = (_) => done(error: true);
 
       await _speech.listen(
         onSoundLevelChange: (lvl) {
-          if (!mounted) return;
+          if (!current()) return;
           setState(() => _soundLevel = ((lvl + 2) / 12).clamp(0.0, 1.0));
         },
         onResult: (res) {
-          if (!mounted) return;
+          if (!current()) return;
           setState(() {
             _ctrl.text = res.recognizedWords;
             _ctrl.selection = TextSelection.fromPosition(
@@ -623,7 +333,7 @@ class _HecwaQuickCommandDialogState
           }
         },
         listenOptions: SpeechListenOptions(
-          localeId: _sttLocale(lang),
+          localeId: speechLocale(lang),
           partialResults: true,
           listenMode: ListenMode.confirmation,
           pauseFor: const Duration(seconds: 2),
@@ -631,12 +341,7 @@ class _HecwaQuickCommandDialogState
         ),
       );
     } catch (_) {
-      if (mounted) {
-        setState(() {
-          _isListening = false;
-          _mode = HecwaOrbMode.idle;
-        });
-      }
+      done(error: true);
     }
   }
 
@@ -645,12 +350,11 @@ class _HecwaQuickCommandDialogState
     if (command.isEmpty || _running) return;
 
     final currentlyDark = context.isDark;
-    if (_isListening) {
-      await _speech.stop();
-      _isListening = false;
-    }
-
-    if (!mounted) return;
+    // Invalidate late speech callbacks before awaiting anything. Final
+    // results and manual Send must never execute the same command twice.
+    _speechRun++;
+    final listening = _isListening;
+    _isListening = false;
     setState(() {
       _running = true;
       _mode = HecwaOrbMode.thinking;
@@ -659,6 +363,8 @@ class _HecwaQuickCommandDialogState
     _ctrl.clear();
 
     try {
+      if (listening) await _speech.cancel();
+      if (!mounted) return;
       final outcome = await HecwaCommandExecutor.execute(
         ref: ref,
         rawCommand: command,
@@ -667,6 +373,17 @@ class _HecwaQuickCommandDialogState
       if (!mounted) return;
       HapticFeedback.lightImpact();
 
+      if (outcome.chatPrompt != null) {
+        // Keep the user's health question out of browser history and URLs.
+        final navigator = Navigator.of(context);
+        navigator.pop();
+        navigator.push(
+          MaterialPageRoute<void>(
+            builder: (_) => AssistantScreen(initialPrompt: outcome.chatPrompt),
+          ),
+        );
+        return;
+      }
       if (outcome.navigateToRoute != null) {
         final router = GoRouter.maybeOf(context);
         Navigator.of(context).pop();
@@ -687,6 +404,17 @@ class _HecwaQuickCommandDialogState
         _result = outcome;
         _mode = HecwaOrbMode.speaking;
       });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _mode = HecwaOrbMode.idle;
+          _result = const HecwaCommandResult(
+            title: 'Couldn’t finish this request',
+            detail: 'Check your records before trying again.',
+            executedAction: false,
+          );
+        });
+      }
     } finally {
       if (mounted) setState(() => _running = false);
     }
@@ -792,7 +520,8 @@ class _HecwaQuickCommandDialogState
                                           Expanded(
                                             child: AppText(
                                               statusText,
-                                              variant: AppTextVariant.titleSmall,
+                                              variant:
+                                                  AppTextVariant.titleSmall,
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                               color: tokens.textPrimary,
@@ -803,8 +532,7 @@ class _HecwaQuickCommandDialogState
                                       ),
                                       const SizedBox(height: 2),
                                       AppText(
-                                        _result?.detail ??
-                                            'Tap orb to speak or give a command right on this screen',
+                                        _result?.detail ?? 'Tap orb to speak or give a command right on this screen',
                                         variant: AppTextVariant.bodySmall,
                                         maxLines: 3,
                                         overflow: TextOverflow.ellipsis,
@@ -885,9 +613,7 @@ class _HecwaQuickCommandDialogState
                                       borderless: true,
                                       textInputAction: TextInputAction.send,
                                       onSubmitted: (_) => _executeCommand(),
-                                      hintText: _isListening
-                                          ? 'Listening…'
-                                          : 'Give a command (e.g. Dark Mode, Log BP 125/80)…',
+                                      hintText: _isListening ? 'Listening…' : 'Ask a health question or give a command',
                                       contentPadding:
                                           const EdgeInsets.symmetric(
                                             horizontal: 4,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -84,7 +85,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
     _OnboardingSlideSpec(
       titleKey: 'ob3_title',
       bodyKey: 'ob3_body',
-      artwork: HecwaArtwork.offline,
+      artwork: HecwaArtwork.live,
       lightBg: Color(0xFF3A417D),
       lightAccent: Color(0xFF5660AD),
       darkBg: Color(0xFF1E2248),
@@ -150,7 +151,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
       duration: const Duration(milliseconds: 520),
     )..addStatusListener((status) {
       if (status == AnimationStatus.completed && mounted) {
-        _commitFinished();
+        unawaited(_commitFinished());
       }
     });
 
@@ -250,7 +251,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
     if (_isDissolving || _finished) return;
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
     if (reducedMotion) {
-      _commitFinished();
+      unawaited(_commitFinished());
       return;
     }
     // Freeze the currently visible slide before dissolving everything smoothly.
@@ -267,9 +268,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
     _dissolveCtrl.forward(from: 0.0);
   }
 
-  void _commitFinished() {
+  Future<void> _commitFinished() async {
     if (_finished) return;
     _finished = true;
+    await ref.read(sharedPrefsProvider).setBool(onboardingCompleteKey, true);
+    if (!mounted) return;
     ref.read(onboardingFinishedThisLaunchProvider.notifier).state = true;
   }
 

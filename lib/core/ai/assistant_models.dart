@@ -8,11 +8,19 @@ import 'scan_analysis_models.dart';
 class EmergencyRedFlagGate {
   EmergencyRedFlagGate._();
 
+  // Match whole definition questions only. Keep this in sync with
+  // functions/src/assistantEmergency.ts. Any extra clause cancels the exception.
+  static final _definition = RegExp(
+    r"^(?:what(?: is|['’]s) (?:a )?(?:stroke|heart attack)|(?:falij|dil ka daura) kya (?:hota )?hai|(?:فالج|دل کا دورہ) کیا (?:ہوتا )?ہے|فلج څه دی|دل کا دورہ کی اے|فالج ڇا آهي|दिल का दौरा क्या है)\s*[?؟.]?$",
+    caseSensitive: false,
+    unicode: true,
+  );
+
   static final List<RegExp> _patterns = [
     RegExp(r'chest\s*pain|chest\s*tightness', caseSensitive: false),
     RegExp(r'heart\s*attack', caseSensitive: false),
     RegExp(
-      r"can'?t\s*breathe|cannot\s*breathe|shortness\s*of\s*breath|severe\s*breathing|breathing\s*difficulty|gasping",
+      r"can['’]?t\s*breathe|cannot\s*breathe|shortness\s*of\s*breath|severe\s*breathing|breathing\s*difficulty|gasping",
       caseSensitive: false,
     ),
     RegExp(r'faint(ing|ed)?|unconscious|passed\s*out', caseSensitive: false),
@@ -52,7 +60,7 @@ class EmergencyRedFlagGate {
 
   static bool isEmergency(String message) {
     final trimmed = message.trim();
-    if (trimmed.isEmpty) return false;
+    if (trimmed.isEmpty || _definition.hasMatch(trimmed)) return false;
     return _patterns.any((rx) => rx.hasMatch(trimmed));
   }
 
@@ -120,7 +128,13 @@ class HealthTopicGuard {
     unicode: true,
   );
 
-  static bool mentionsHealth(String text) => _healthKeywords.hasMatch(text);
+  static final RegExp _biologyKeywords = RegExp(
+    r'\b(biology|biological|anatomy|physiology|cell|cells|mitochondri(?:a|on)|dna|rna|gene|genes|genetics|genome|protein|proteins|enzyme|enzymes|bacteria|virus|viruses|microbiology|pathology|pharmacology|clinical|medical|medicine|medic|nursing|surgeon|surgery|therapeutic|treatment|diagnosis|disease|diseases|immune|immunity|organ|organs|tissue|tissues|neuron|neurons|hormone|hormones|metabolism|epidemiology|public health|mbbs)\b',
+    caseSensitive: false,
+  );
+
+  static bool mentionsHealth(String text) =>
+      _healthKeywords.hasMatch(text) || _biologyKeywords.hasMatch(text);
 
   static final _followUp = RegExp(
     r'\b(this|that|these|it|those|why|how often|what about|explain|translate|yeh|iska|iski)\b|یہ|اس کا|اس کی|इस|यह|دا',
@@ -149,6 +163,10 @@ class HealthTopicGuard {
         return 'नमस्ते! मैं हेक्वा AI हूँ। आज $forName की दवाइयों, रिपोर्ट या सेहत में कैसे मदद करूँ?';
       case 'ur-Latn':
         return 'Assalam-o-Alaikum! Main Hecwa AI hoon. Aaj $forName ki dawaiyon, report ya sehat ke baare mein kaise madad karoon?';
+      case 'pa':
+        return 'سلام! میں ہیکوا AI واں۔ صحت بارے کی پچھنا چاہندے او؟';
+      case 'sd':
+        return 'سلام! مان هيڪوا AI آهيان. صحت بابت ڇا پڇڻ چاهيو ٿا؟';
       default:
         return 'Hello! I am Hecwa AI. How can I help with $forName\'s medicines, reports, or health today?';
     }
@@ -159,22 +177,26 @@ class HealthTopicGuard {
     if (trimmed.isEmpty) return false;
     if (_greetingPattern.hasMatch(trimmed)) return false;
     if (_unrelatedRequests.hasMatch(trimmed)) return true;
-    if (_healthKeywords.hasMatch(trimmed)) return false;
+    if (mentionsHealth(trimmed)) return false;
     return _offTopicPatterns.any((rx) => rx.hasMatch(trimmed));
   }
 
   static String localizedDeclineReply(String languageCode) {
     switch (languageCode) {
       case 'ur':
-        return 'میں ہیکوا ہوں — آپ کے خاندان کا صحت اسسٹنٹ۔ میں صرف دوائیوں، خوراک، لیب رپورٹس، علامات اور قریبی کلینکس کے بارے میں رہنمائی دے سکتا ہوں۔ براہ کرم صحت سے متعلق سوال پوچھیں۔';
+        return 'میں حیاتیات، طب، صحت اور علاج سے متعلق سوالات میں مدد کر سکتا ہوں۔ آپ کیا جاننا چاہتے ہیں؟';
       case 'ps':
-        return 'زه هیکوا یم — ستاسو د کورنۍ روغتیا مرستیال. زه یوازې د درملو، خوراک، معایناتو، نښو او نږدې کلینیکونو په اړه مرسته کولی شم.';
+        return 'زه د بیولوژۍ، طب او روغتیا په اړه مرسته کولی شم. څه پوښتنه لرئ؟';
       case 'hi':
-        return 'मैं हेक्वा हूँ — आपके परिवार का स्वास्थ्य सहायक। मैं केवल दवाइयों, लक्षणों, लैब रिपोर्ट, आहार और नज़दीकी क्लिनिक के बारे में मदद कर सकता हूँ।';
+        return 'मैं जीवविज्ञान, चिकित्सा और स्वास्थ्य से जुड़े सवालों में मदद कर सकता हूँ। आप क्या जानना चाहते हैं?';
       case 'ur-Latn':
-        return 'Main Hecwa hoon — aapki family ka sehat assistant. Main sirf dawaiyon, doses, vitals, symptoms, diet aur qareebi clinics ke baare mein madad kar sakta hoon.';
+        return 'Main biology, medical aur sehat ke sawalon mein madad kar sakta hoon. Aap kya janna chahte hain?';
+      case 'pa':
+        return 'میں حیاتیات، طب تے صحت بارے مدد کر سکدا واں۔ تسی کی جاننا چاہندے او؟';
+      case 'sd':
+        return 'مان حياتيات، طب ۽ صحت بابت مدد ڪري سگهان ٿو. توهان ڇا ڄاڻڻ چاهيو ٿا؟';
       default:
-        return 'I am Hecwa, your dedicated family health assistant. I can only help with medicines, doses, lab reports, vitals, symptoms, diet, and finding nearby clinics.';
+        return 'I can help with biology, medicine, health, reports, and care questions. What would you like to know?';
     }
   }
 }

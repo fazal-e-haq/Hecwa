@@ -67,9 +67,8 @@ class PlacesService {
     double? lng,
   }) {
     final kw = specialistKeyword.trim();
-    final query = kw.isNotEmpty
-        ? '$kw $facilityType ${lat != null ? '' : 'in $city'}'.trim()
-        : '$facilityType ${lat != null ? '' : 'in $city'}'.trim();
+    final location = lat != null ? '' : (city.isEmpty ? 'near me' : 'in $city');
+    final query = '$kw $facilityType $location'.trim();
     final encoded = Uri.encodeComponent(query);
     final url = (lat != null && lng != null)
         ? 'https://www.google.com/maps/search/?api=1&query=$encoded&center=$lat,$lng'
@@ -84,7 +83,6 @@ class PlacesService {
           address: lat != null && lng != null
               ? 'Current GPS location (${lat.toStringAsFixed(3)}, ${lng.toStringAsFixed(3)})'
               : city,
-          openNow: true,
           mapsUrl: url,
         ),
       ],

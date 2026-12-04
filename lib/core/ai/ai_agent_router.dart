@@ -11,19 +11,42 @@ import '../state/app_providers.dart';
 import '../utils/hecwa_id.dart';
 import 'assistant_models.dart';
 import 'health_memory_engine.dart';
+import 'hecwa_agent_toolkit.dart' show hecwaHealthRagProvider;
+import 'hecwa_health_rag.dart';
+import 'local_intent_router.dart' show allowsAssistantAction, needsSelfProfile;
 import 'scan_analysis_models.dart';
 
 /// Online Hecwa AI Assistant Router.
 /// - Layer 0 (<1ms): Deterministic Emergency Red-Flag Gate & Health Topic Guard.
 /// Ordinary online health answers and verified public lookups go through Firebase.
 class AiAgentRouter {
+  // General questions are allowed before a family member is added. This
+  // sentinel is never used as a database key or sent with profile data.
+  static const generalChat = FamilyProfile(
+    id: 'hecwa_general_chat',
+    name: '',
+    relation: '',
+    age: 0,
+    gender: '',
+    preferredLanguage: 'en',
+    updatedAt: 0,
+  );
+
   AiAgentRouter({
     required LocalDbRepository localDb,
     required HecwaSyncService syncService,
     required PlacesService placesService,
     FirebaseFunctions? functions,
     Future<dynamic> Function(Map<String, dynamic>)? chatRequest,
-  }) : this._(localDb, syncService, placesService, functions, chatRequest);
+    HecwaHealthRagEngine? localRag,
+  }) : this._(
+         localDb,
+         syncService,
+         placesService,
+         functions,
+         chatRequest,
+         localRag,
+       );
 
   AiAgentRouter._(
     this._localDb,
@@ -31,6 +54,7 @@ class AiAgentRouter {
     this._placesService,
     this._functionsOverride,
     this._chatRequest,
+    this._localRag,
   );
 
   final LocalDbRepository _localDb;
@@ -38,6 +62,13 @@ class AiAgentRouter {
   final PlacesService _placesService;
   final FirebaseFunctions? _functionsOverride;
   final Future<dynamic> Function(Map<String, dynamic>)? _chatRequest;
+  final HecwaHealthRagEngine? _localRag;
+
+  static final _personalRecordRequest = RegExp(
+    r'\b(my|mine|me|our|us|family|saved|recorded|previous|last|latest|today|report|scan|prescription|medication|allergies|conditions|vitals|tracker|history)\b|میرا|میری|ہمارا|میرے|میری\s+رپورٹ|मेरा|मेरी|हमारा',
+    caseSensitive: false,
+    unicode: true,
+  );
 
   FirebaseFunctions get _functions =>
       _functionsOverride ??
@@ -57,12 +88,10 @@ class AiAgentRouter {
 
     // 0. Deterministic Emergency Red-Flag Gate (< 1 ms)
     if (EmergencyRedFlagGate.isEmergency(message)) {
-      final erCare = await _placesService.findNearbyCare(
-        facilityType: 'Emergency Hospital',
-        specialistKeyword: 'Emergency Room',
-        city: cityFallback,
-        openNow: true,
-        isOnline: isOnline,
+      // Never delay the urgent reply for a GPS prompt or network call.
+      final erCare = PlacesService.buildMapsFallback(
+        facilityType: 'Emergency Room',
+        city: '',
       );
       return AssistantMessage(
         id: msgId,
@@ -96,7 +125,9 @@ class AiAgentRouter {
               'ur-Latn' => 'Ji $firstName! Bataiye kaise madad karoon?',
               'ps' => 'هو $firstName! څنګه مرسته کولی شم؟',
               'hi' => 'जी $firstName! बताइए कैसे मदद करूँ?',
-              _ => 'Hi $firstName! What can I help you with?',
+              'pa' => 'جی! میں تہاڈی کی مدد کر سکدا واں؟',
+              'sd' => 'جي! مان توهان جي ڪهڙي مدد ڪري سگهان ٿو؟',
+              _ => 'Hi! What can I help you with?',
             };
       return AssistantMessage(
         id: msgId,
@@ -135,22 +166,53 @@ class AiAgentRouter {
     // sent the message, not whatever profile happens to be active when the
     // response arrives.
     final profileId = profile.id;
+    final hasProfile = profileId != generalChat.id;
+    final mayUpdate =
+        hasProfile &&
+        allowsAssistantAction(message) &&
+        !needsSelfProfile(message, profile);
 
     // Public lookup sends no family context or history in its payload and never
     // runs memory extraction. Offline records and reminders are separate.
-    final localContext = isOnline && !isPublicLookup
+    final localContext = hasProfile && isOnline && !isPublicLookup
         ? await Future.wait([
             _localDb.getMedications(profileId),
             _localDb.getVitals(profileId),
           ])
         : null;
     final activeMeds = (localContext?[0] as List<MedicationRecord>? ?? const [])
-        .where((m) => m.active)
+        .where(
+          (m) =>
+              m.active &&
+              m.startDate <= now &&
+              (m.endDate == null || m.endDate! >= now),
+        )
         .take(20);
     final vitals = localContext?[1] as List<VitalRecord>? ?? const [];
-    final extraction = isPublicLookup
-        ? null
-        : HealthMemoryEngine.extract(message, profile: profile);
+    String? localHealthSummary;
+    if (hasProfile &&
+        isOnline &&
+        !isPublicLookup &&
+        _localRag != null &&
+        _personalRecordRequest.hasMatch(message)) {
+      try {
+        localHealthSummary = (await _localRag.retrieve(
+          query: message,
+          profile: profile,
+          preloadedMeds: localContext?[0] as List<MedicationRecord>?,
+          preloadedVitals: vitals,
+          maxChars: 2200,
+        )).promptContext;
+      } catch (_) {
+        // A local read failure should not prevent a general health answer.
+      }
+    }
+    final extraction =
+        mayUpdate &&
+            profile.relation.trim().toLowerCase() == 'self' &&
+            !_refersToSomeoneElse.hasMatch(message)
+        ? HealthMemoryEngine.extract(message, profile: profile)
+        : null;
     var effectiveProfile = profile;
     String? memorySavedNotice;
     HealthMemoryRecord? pendingMemoryConsent;
@@ -204,19 +266,16 @@ class AiAgentRouter {
           'message': message,
           if (!isPublicLookup) 'profileId': profileId,
           'language': languageCode,
-          // Latest four turns keep the prompt small and relevant, lowering
-          // response latency and token cost without losing conversation flow.
+          // Keep the last three exchanges, including urgent guidance so a
+          // short follow-up still has the context of the previous answer.
           if (!isPublicLookup)
-            'history': history
-                .where((m) => !m.isEmergency)
-                .toList()
-                .reversed
-                .take(4)
+            'history': history.reversed
+                .take(6)
                 .toList()
                 .reversed
                 .map((m) => {'role': m.role, 'text': m.text})
                 .toList(),
-          if (!isPublicLookup)
+          if (hasProfile && !isPublicLookup)
             'fallbackProfileContext': {
               'profileId': profileId,
               'name': effectiveProfile.name,
@@ -241,6 +300,8 @@ class AiAgentRouter {
                     },
                   )
                   .toList(),
+              if (localHealthSummary != null && localHealthSummary.isNotEmpty)
+                'localHealthSummary': localHealthSummary,
             },
         };
         final data = _asStringMap(
@@ -281,11 +342,17 @@ class AiAgentRouter {
 
         // Mirror any conversational vital update locally + compute baseline delta.
         VitalLoggedSummary? vitalSummary;
-        if (!isPublicLookup && data['vitalLogged'] is Map) {
+        if (mayUpdate && data['vitalLogged'] is Map) {
           final parsedVital = VitalLoggedSummary.fromMap(
             _asStringMap(data['vitalLogged']),
           );
-          if (parsedVital.value > 0) {
+          if (parsedVital.value.isFinite &&
+              parsedVital.value > 0 &&
+              const {
+                'sugar',
+                'cholesterol',
+                'hba1c',
+              }.contains(parsedVital.type)) {
             final record = VitalRecord(
               id: HecwaId.prefixed('vital_chat'),
               profileId: profileId, // BUG-04: snapshot, not live provider read
@@ -303,10 +370,14 @@ class AiAgentRouter {
             await _syncService.saveVital(record);
 
             final sameType = [
-              ...vitals.where((v) => v.type == record.type),
+              ...vitals.where(
+                (v) => v.type == record.type && v.unit == record.unit,
+              ),
               record,
             ];
-            final insight = VitalTrendEvaluator.evaluate(sameType);
+            final insight = record.unit == 'mmol/L'
+                ? null
+                : VitalTrendEvaluator.evaluate(sameType);
             vitalSummary = VitalLoggedSummary(
               type: record.type,
               value: record.value,
@@ -337,13 +408,22 @@ class AiAgentRouter {
             _asStringMap(data['careNavigation']),
           );
           final tPlaces = DateTime.now().millisecondsSinceEpoch;
-          final nearby = await _placesService.findNearbyCare(
-            facilityType: 'clinic hospital',
-            specialistKeyword: parsedCare.specialistType,
-            city: cityFallback,
-            openNow: true,
-            isOnline: true,
-          );
+          final nearby = await _placesService
+              .findNearbyCare(
+                facilityType: 'clinic hospital',
+                specialistKeyword: parsedCare.specialistType,
+                city: cityFallback,
+                openNow: true,
+                isOnline: true,
+              )
+              .timeout(
+                const Duration(seconds: 3),
+                onTimeout: () => PlacesService.buildMapsFallback(
+                  facilityType: 'clinic',
+                  specialistKeyword: parsedCare.specialistType,
+                  city: '',
+                ),
+              );
           careNav = parsedCare.copyWith(
             nearbyPlaces: nearby.places,
             placesSource: nearby.source,
@@ -432,6 +512,13 @@ class AiAgentRouter {
   }
 }
 
+// Automatic memories belong only to clear statements about the speaker.
+// Family updates go through commands that identify the member explicitly.
+final _refersToSomeoneElse = RegExp(
+  r'\b(?:he|she|they|his|her|their|mother|father|ammi|abbu|mum|mom|dad|son|daughter|baby|child|sister|brother|wife|husband|friend|patient)\b|امی|والد|والدہ|بیٹا|بیٹی',
+  caseSensitive: false,
+);
+
 Map<String, dynamic> _asStringMap(dynamic raw) {
   if (raw is Map) {
     return raw.map((k, v) => MapEntry(k.toString(), v));
@@ -444,5 +531,6 @@ final aiAgentRouterProvider = Provider<AiAgentRouter>((ref) {
     localDb: ref.watch(localDbProvider),
     syncService: ref.watch(syncServiceProvider),
     placesService: ref.watch(placesServiceProvider),
+    localRag: ref.watch(hecwaHealthRagProvider),
   );
 });

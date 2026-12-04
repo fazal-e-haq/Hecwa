@@ -128,6 +128,8 @@ class CloudAgentService {
       imageUrl: imageUrl,
       extracted: {
         'clinicOrLabName': result.clinicOrLabName,
+        'language': result.language,
+        'modelUsed': result.modelUsed,
         'patientNameOnDoc': result.patientNameOnDoc,
         'medicines': result.medicines.map((e) => e.toMap()).toList(),
         'labTests': result.labTests.map((e) => e.toMap()).toList(),
@@ -392,7 +394,7 @@ class CloudAgentService {
     return finalGuide;
   }
 
-  /// Extracts a numeric reading from a glucometer or digital BP monitor screen photo
+  /// Extracts a numeric reading from a glucose meter or lab report image
   /// using `analyzeDocumentAgent` (`documentHint: 'vital_device'`).
   Future<MeterReadingExtraction?> extractVitalFromMeterPhoto({
     required Uint8List bytes,
@@ -442,19 +444,7 @@ class CloudAgentService {
     final bpMatch = RegExp(
       r'\b(8\d|9\d|1\d{2}|2[0-4]\d)\s*/\s*(4\d|5\d|6\d|7\d|8\d|9\d|1[0-4]\d)\b',
     ).firstMatch(combined);
-    if (bpMatch != null) {
-      final sys = double.tryParse(bpMatch.group(1)!);
-      final dia = double.tryParse(bpMatch.group(2)!);
-      if (sys != null && dia != null) {
-        return MeterReadingExtraction(
-          type: 'bp',
-          value: sys,
-          secondaryValue: dia,
-          unit: 'mmHg',
-          note: 'Scanned from BP monitor photo',
-        );
-      }
-    }
+    if (bpMatch != null) return null;
 
     // 2. Check structured labTest numericValue for sugar / HbA1c / cholesterol
     for (final test in result.labTests) {
@@ -764,6 +754,8 @@ class CloudAgentService {
       imageUrl: result.imageUrl,
       extracted: {
         'clinicOrLabName': result.clinicOrLabName,
+        'language': result.language,
+        'modelUsed': result.modelUsed,
         'patientNameOnDoc': result.patientNameOnDoc,
         'medicines': result.medicines.map((e) => e.toMap()).toList(),
         'labTests': result.labTests.map((e) => e.toMap()).toList(),

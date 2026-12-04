@@ -156,12 +156,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             variant: AppTextVariant.bodyMedium,
             color: tokens.textSecondary,
           ),
-          const SizedBox(height: 10),
-          AppText(
-            'Information is for guidance only — always consult a qualified doctor or pharmacist.',
-            variant: AppTextVariant.bodySmall,
-            color: tokens.textMuted,
-          ),
         ],
       ),
       actions: [
